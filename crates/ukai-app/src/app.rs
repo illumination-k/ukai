@@ -23,7 +23,21 @@ use crate::terminal_pane::use_terminal_cleanup;
 use crate::text_field::use_composition;
 use crate::voice::Voice;
 
-const MAIN_CSS: Asset = asset!("/assets/main.css");
+// The app's styles, one file per part of the window. Later files rely on
+// coming after earlier ones where rules are equally specific, so the order
+// here is the order they load in.
+const STYLES: [Asset; 10] = [
+    asset!("/assets/css/base.css"),
+    asset!("/assets/css/sidebar.css"),
+    asset!("/assets/css/workbench.css"),
+    asset!("/assets/css/agent-pane.css"),
+    asset!("/assets/css/diff-pane.css"),
+    asset!("/assets/css/overlays.css"),
+    asset!("/assets/css/gateway.css"),
+    asset!("/assets/css/secretary.css"),
+    asset!("/assets/css/metrics.css"),
+    asset!("/assets/css/flows.css"),
+];
 // xterm.js for terminal panes, bundled rather than fetched: the app loads
 // nothing from the network into its own web view.
 const XTERM_CSS: Asset = asset!("/assets/vendor/xterm/xterm.css");
@@ -95,7 +109,9 @@ pub fn App() -> Element {
     let palette = app.palette;
 
     rsx! {
-        document::Stylesheet { href: MAIN_CSS }
+        for style in STYLES {
+            document::Stylesheet { href: style }
+        }
         document::Stylesheet { href: XTERM_CSS }
         document::Script { src: XTERM_JS }
         document::Script { src: XTERM_FIT_JS }

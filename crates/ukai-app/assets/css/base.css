@@ -1,0 +1,296 @@
+/* Neutral palette and proportions after orca (stablyai/orca): one dark
+   primary, surfaces told apart by a few percent of the foreground, hairline
+   borders, and color kept for agent state. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #0a0a0a;
+  --card: #ffffff;
+  --sidebar: #f5f5f5;
+  --muted: #f5f5f5;
+  --muted-fg: #737373;
+  --border: #e5e5e5;
+  --input: #e5e5e5;
+  --ring: #a1a1a1;
+  --primary: #171717;
+  --primary-fg: #fafafa;
+  --hover: color-mix(in srgb, var(--fg) 5%, transparent);
+  --selected: color-mix(in srgb, var(--fg) 8%, transparent);
+  --divider: #d4d4d8;
+  --user-surface: color-mix(in srgb, var(--fg) 4%, transparent);
+  --user-border: color-mix(in srgb, var(--fg) 7%, transparent);
+  --composer-border: color-mix(in srgb, var(--fg) 11%, transparent);
+  --chat-fg: color-mix(in srgb, var(--fg) 82%, var(--bg));
+  --chat-strong: color-mix(in srgb, var(--fg) 92%, var(--bg));
+  --working: #eab308;
+  --ready: #10b981;
+  --error: #ef4444;
+  --destructive: #e40014;
+  --attention: #ea580c;
+  --unread: #3b82f6;
+  --accent: #3b82f6;
+  --diff-added: color-mix(in srgb, #10b981 14%, transparent);
+  --diff-removed: color-mix(in srgb, #ef4444 13%, transparent);
+  --idle: color-mix(in srgb, #737373 40%, transparent);
+  --radius: 10px;
+  --radius-md: 8px;
+  --radius-sm: 6px;
+  --chat-width: 46rem;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", sans-serif;
+  --mono: "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+  --terminal-bg: #ffffff;
+  --terminal-fg: #171717;
+  --terminal-selection: rgb(59 130 246 / 0.25);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0a0a;
+    --fg: #fafafa;
+    --card: #171717;
+    --sidebar: #171717;
+    --muted: #262626;
+    --muted-fg: #a1a1a1;
+    --border: rgb(255 255 255 / 0.07);
+    --input: rgb(255 255 255 / 0.15);
+    --ring: #737373;
+    --primary: #e5e5e5;
+    --primary-fg: #171717;
+    --hover: color-mix(in srgb, var(--fg) 6%, transparent);
+    --selected: color-mix(in srgb, var(--fg) 10%, transparent);
+    --divider: #3f3f46;
+    --user-surface: color-mix(in srgb, var(--fg) 7%, transparent);
+    --user-border: color-mix(in srgb, var(--fg) 6%, transparent);
+    --composer-border: color-mix(in srgb, var(--fg) 9%, transparent);
+    --chat-fg: color-mix(in srgb, var(--fg) 78%, var(--bg));
+    --chat-strong: color-mix(in srgb, var(--fg) 90%, var(--bg));
+    --attention: #f97316;
+    --terminal-bg: #0a0a0a;
+    --terminal-fg: #e5e5e5;
+    --terminal-selection: rgb(59 130 246 / 0.35);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#main {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.5 var(--font);
+  letter-spacing: 0.01em;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* WebKit (the macOS and Linux web views) honours only the prefixed property,
+   so each rule sets both. The whole transcript selects, so a drag can span
+   several entries; its controls stay out of the selection. */
+.entries,
+pre,
+code,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.entries button,
+.entries summary,
+.entries .tool-icon,
+.entries .diff-line .ln {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.shell {
+  display: flex;
+  height: 100%;
+  outline: none;
+}
+
+.muted {
+  color: var(--muted-fg);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glyph {
+  flex: none;
+  display: block;
+}
+
+kbd {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--muted-fg);
+  font: 10px/16px var(--font);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--fg) 20%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--muted-fg);
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.count {
+  color: var(--muted-fg);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- buttons ---------------------------------------------------------- */
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  color: var(--primary-fg);
+  font: 500 13px var(--font);
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+button:hover {
+  background: color-mix(in srgb, var(--primary) 90%, transparent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.outline {
+  border-color: var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+}
+
+button.outline:hover {
+  background: var(--muted);
+}
+
+button.small {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+button.icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted-fg);
+}
+
+button.icon:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+button.round {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+button.round.secondary path {
+  fill: currentColor;
+}
+
+button.secondary {
+  background: var(--muted);
+  color: var(--fg);
+}
+
+button.secondary:hover {
+  background: color-mix(in srgb, var(--muted) 80%, var(--fg) 6%);
+}
+
+button:focus-visible,
+.row:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ring) 50%, transparent);
+  outline-offset: 1px;
+}
+
+/* ---- agent state ------------------------------------------------------ */
+
+/* One vocabulary everywhere (sidebar, tabs, pane headers): yellow ring while
+   working, green when ready, orange when the agent waits on you, red when
+   it disconnected with an error, grey otherwise. */
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--idle);
+}
+
+.dot.ready {
+  background: var(--ready);
+}
+
+.dot.closed {
+  background: var(--error);
+}
+
+.dot.attention {
+  background: var(--attention);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--attention) 22%, transparent);
+}
+
+.dot.busy {
+  border: 2px solid var(--working);
+  border-top-color: transparent;
+  background: none;
+  animation: spin 1s steps(12, end) infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot.busy {
+    border-top-color: var(--working);
+    animation: none;
+  }
+}
