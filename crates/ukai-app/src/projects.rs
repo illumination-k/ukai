@@ -158,6 +158,18 @@ pub fn project_context(
     })
 }
 
+/// Whether `agent` of `project` is a gateway's, working in a pod.
+pub fn is_gateway_agent(
+    configs: &HashMap<ProjectId, Result<Config, String>>,
+    project: &ProjectId,
+    agent: &str,
+) -> bool {
+    matches!(
+        configs.get(project),
+        Some(Ok(config)) if matches!(config.agent(agent), Some(AgentSpec::Gateway { .. }))
+    )
+}
+
 /// What `place` names in `project`: `local` makes it of the project's own
 /// folder, and `remote` of a gateway agent's workspace, from the agent's
 /// declaration, the workspace, and the project's folder; `remote` has

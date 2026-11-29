@@ -22,6 +22,8 @@ mod transcript;
 
 #[cfg(test)]
 mod lease_tests;
+#[cfg(test)]
+mod stop_tests;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -37,7 +39,7 @@ use ukai_core::review::ReviewComment;
 use ukai_core::{Connection, PaneId, Queued, Status, Transcript};
 
 pub use self::history::HistoryMenu;
-pub use self::session::connect;
+pub use self::session::{connect, stop_workspace};
 pub use self::transcript::Entries;
 use crate::projects::AppSignals;
 use crate::voice::{self, Dictation, DictationOwner, Voice};

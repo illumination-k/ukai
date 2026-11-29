@@ -6,7 +6,9 @@ use ukai_core::keymap::Action;
 use ukai_core::{Direction, PaneContent, PaneId, Side};
 
 use super::{Drag, Picker, close_pane, pane_label};
-use crate::agent_pane::{AgentView, HistoryMenu, agent_status, session_title, use_session};
+use crate::agent_pane::{
+    AgentView, HistoryMenu, agent_status, session_title, stop_workspace, use_session,
+};
 use crate::alert::{is_unread, mark_read};
 use crate::browser_pane::BrowserView;
 use crate::diff_pane::DiffPane;
@@ -14,7 +16,7 @@ use crate::flows::FlowPane;
 use crate::icons::{Icon, Svg};
 use crate::knowledge::NoteView;
 use crate::metrics_pane::{MetricsOverview, MetricsPane};
-use crate::projects::AppSignals;
+use crate::projects::{AppSignals, is_gateway_agent};
 use crate::report_pane::{ReportView, delete_report, download_report};
 use crate::schedules::ScheduleView;
 use crate::secretary::{SecretaryPane, is_secretary};
@@ -43,6 +45,11 @@ pub(super) fn PaneView(pane: PaneId) -> Element {
     let status = matches!(content, PaneContent::Agent { .. }).then_some(status);
     let unread = is_unread(app.sessions, pane);
     let is_agent = status.is_some();
+    let in_pod = matches!(
+        &content,
+        PaneContent::Agent { project, agent, .. }
+            if is_gateway_agent(&app.configs.read(), project, agent)
+    );
     let session = use_session(pane, session_title);
     let mut drag = app.drag;
     let moving = drag.read().as_ref().and_then(Drag::moving);
@@ -104,6 +111,14 @@ pub(super) fn PaneView(pane: PaneId) -> Element {
                 span { class: "pane-tools",
                     if is_agent {
                         HistoryMenu { pane }
+                    }
+                    if in_pod {
+                        button {
+                            class: "icon",
+                            title: "Stop this workspace's pod…",
+                            onclick: move |_| stop_workspace(app, pane),
+                            Svg { icon: Icon::Power }
+                        }
                     }
                     if let PaneContent::Report { project, path, source } = &content {
                         button {

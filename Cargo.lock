@@ -10163,6 +10163,7 @@ dependencies = [
  "image",
  "notify-rust",
  "rfd",
+ "rstest",
  "serde",
  "tempfile",
  "time",
