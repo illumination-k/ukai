@@ -13,8 +13,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tonic::Code;
 use tonic::transport::Channel;
-use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError, NoteSpec, NoteWrite};
+use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_config::{AgentSpec, WorkspaceScope};
+use ukai_domain::knowledge::{NoteSpec, NoteWrite};
 use ukai_proto::knowledge::v1 as pb;
 use ukai_proto::knowledge::v1::knowledge_store_client::KnowledgeStoreClient;
 
@@ -314,7 +315,8 @@ fn agent_spec(token: &str) -> AgentSpec {
 #[tokio::test]
 #[ignore = "needs a cluster: e2e/gateway/run.sh"]
 async fn schedules_are_kept_through_the_gateway() {
-    use ukai_acp::schedules::{ScheduleSpec, SchedulesEndpoint, SchedulesError, Task};
+    use ukai_acp::schedules::{SchedulesEndpoint, SchedulesError};
+    use ukai_domain::schedule::{ScheduleSpec, Task};
 
     let token = env("UKAI_E2E_GATEWAY_TOKEN");
     let schedules = SchedulesEndpoint::resolve(&agent_spec(&token), |_, _| None)
@@ -389,10 +391,12 @@ async fn a_workspace_that_is_not_running_is_left_alone() {
     use std::path::Path;
 
     use ukai_acp::PaneWorkspace;
-    use ukai_acp::checkout::{Checkout, CheckoutError, DiffBase};
-    use ukai_acp::flows::{FlowError, Order};
+    use ukai_acp::checkout::{Checkout, CheckoutError};
+    use ukai_acp::flows::FlowError;
     use ukai_acp::ports::{PortsEndpoint, PortsError};
     use ukai_acp::updates::RestartEndpoint;
+    use ukai_domain::checkout::DiffBase;
+    use ukai_domain::flow::Order;
 
     let token = env("UKAI_E2E_GATEWAY_TOKEN");
     let pane = PaneWorkspace {
@@ -447,7 +451,7 @@ async fn a_workspace_that_is_not_running_is_left_alone() {
         "{uploaded:?}"
     );
     let annotated = checkout
-        .annotate(ukai_acp::review::AnnotateRequest {
+        .annotate(ukai_domain::review::AnnotateRequest {
             id: "a1".into(),
             reply: None,
             resolved: Some(true),
@@ -473,7 +477,7 @@ async fn a_workspace_that_is_not_running_is_left_alone() {
     )
     .unwrap_or_else(|e| panic!("{e}"))
     .unwrap_or_else(|| panic!("a gateway agent has a terminal"))
-    .connect(ukai_acp::terminal::Size::default())
+    .connect(ukai_domain::terminal::Size::default())
     .await;
     assert!(
         matches!(terminal, Err(ukai_acp::terminal::TerminalError::NotRunning)),

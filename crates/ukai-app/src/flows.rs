@@ -18,14 +18,15 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 use ukai_acp::Flows;
-use ukai_acp::flows::{FlowError, FlowListing, MAX_CHUNK, Order, RunChunk, RunState, RunSummary};
+use ukai_acp::flows::FlowError;
 use ukai_config::AgentSpec;
-use ukai_core::flow::{
-    Drawing, Graph, NodeKind, NodeView, RunEvent, RunView, draw, new_runs, parse_events, run_mark,
-    view,
-};
+use ukai_core::flow::{Drawing, draw};
 use ukai_core::sidebar::{Fold, Node, pane_place};
 use ukai_core::{Direction, PaneContent, PaneId, ProjectId, ReportSource};
+use ukai_domain::flow::{FlowListing, MAX_CHUNK, Order, RunChunk, RunState, RunSummary};
+use ukai_domain::flow::{
+    Graph, NodeKind, NodeView, RunEvent, RunView, new_runs, parse_events, run_mark, view,
+};
 
 use crate::follow::{Endpoints, Workspace, followed};
 use crate::icons::{Icon, Svg};

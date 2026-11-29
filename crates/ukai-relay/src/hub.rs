@@ -37,8 +37,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
-use ukai_acp::secretary::{Entry, SessionSummary};
 use ukai_acp::{SessionEvent, config_event, turn_end_event, update_event};
+use ukai_domain::secretary::{Entry, SessionSummary};
 
 /// A client connection, numbered by the caller.
 pub type ConnId = u64;

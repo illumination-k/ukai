@@ -17,6 +17,10 @@
 //! [`checkout`] is where any agent works, as the composer reaches it: the
 //! files to mention, and commands the user runs there; [`terminal`] is a
 //! shell there, for the terminal pane.
+//!
+//! What these exchange with a relay or a gateway (the types, their wire
+//! forms, and the rules both ends check) is `ukai-domain`'s; this crate is
+//! the side that connects.
 
 pub mod checkout;
 pub mod flows;
@@ -26,11 +30,9 @@ pub mod gateways;
 mod grpc;
 pub mod knowledge;
 pub mod metrics;
-mod mirror;
 pub mod ports;
 pub mod reconnect;
 pub mod reports;
-pub mod review;
 pub mod schedules;
 pub mod secretary;
 mod secrets;

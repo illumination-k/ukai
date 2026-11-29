@@ -9,7 +9,7 @@
 //! can open that pod, and a prompt run's session, afterwards.
 //!
 //! When a schedule is due, and what is wrong with one, is
-//! `ukai_core::schedule`'s business; this module stores, fires, and runs.
+//! `ukai_domain::schedule`'s business; this module stores, fires, and runs.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -22,7 +22,7 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, oneshot};
 use ukai_acp::{SessionEvent, SessionOptions};
 use ukai_config::AgentSpec;
-use ukai_core::schedule::{
+use ukai_domain::schedule::{
     Outcome, Run, Schedule, ScheduleInfo, ScheduleSpec, Schedules, Task, Trigger,
 };
 
@@ -208,7 +208,7 @@ impl Scheduler {
 
 /// `Err` with every problem when `spec` cannot be saved.
 fn refuse(spec: &ScheduleSpec) -> Result<(), Vec<String>> {
-    let problems = ukai_core::schedule::problems(spec);
+    let problems = ukai_domain::schedule::problems(spec);
     if problems.is_empty() {
         Ok(())
     } else {

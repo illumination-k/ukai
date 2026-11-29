@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use dioxus::prelude::*;
-use ukai_acp::checkout::CommandOutput;
 use ukai_acp::{FileDiff, PermissionChoice, PermissionId, ToolStatus};
 use ukai_core::permission::{self, Answer, Asked, Origin, Saved};
-use ukai_core::report::ReportKind;
 use ukai_core::{Entry, PaneContent, PaneId, ProjectId, ReportSource, Sent, review, shell};
+use ukai_domain::checkout::CommandOutput;
+use ukai_domain::report::ReportKind;
 
 use super::transcript::{pages, use_shared};
 use super::use_review;
@@ -219,7 +219,7 @@ pub(super) fn EntryView(pane: PaneId, entry: Rc<Entry>) -> Element {
         };
     }
     match Rc::unwrap_or_clone(entry) {
-        Entry::User { text, attachments } => match ukai_acp::secretary::unmarked(&text) {
+        Entry::User { text, attachments } => match ukai_domain::secretary::unmarked(&text) {
             // Sent by a secretary, not typed here: said so, and drawn apart.
             Some((secretary, prompt)) => rsx! {
                 div { class: "msg user from-secretary",

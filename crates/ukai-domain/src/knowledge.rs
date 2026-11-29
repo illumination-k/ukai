@@ -9,12 +9,17 @@
 //! never reach them that way: characters a reviewer cannot see (the "rules
 //! file backdoor") and credentials.
 //!
-//! The types are [`ukai_acp::knowledge`]'s, since they cross the wire.
+//! How the types go over the wire is [`wire`]'s; reaching a gateway's
+//! knowledge is `ukai_acp::knowledge`'s.
 
 use std::sync::LazyLock;
 
 use regex::Regex;
-pub use ukai_acp::knowledge::{
+
+mod types;
+pub mod wire;
+
+pub use types::{
     Approved, ApprovedSummary, Editor, Listing, Note, NoteSpec, NoteSummary, NoteWrite, Provenance,
     Revision,
 };
@@ -128,7 +133,7 @@ pub fn problems(name: &str, spec: &NoteSpec) -> Vec<Problem> {
 /// The first character in `text` that renders as nothing or reorders what
 /// is around it: zero-width and joining characters, bidirectional controls,
 /// and Unicode tags, which can carry instructions a reviewer never sees.
-pub(crate) fn invisible(text: &str) -> Option<char> {
+pub fn invisible(text: &str) -> Option<char> {
     text.chars().find(|c| {
         matches!(
             u32::from(*c),

@@ -2,7 +2,7 @@
 //! calls, chunks joined, rather than the `session/update`s themselves.
 
 use serde_json::Value;
-use ukai_acp::secretary::{ENTRY_CHARS, Entry, EntryKind, SUMMARY_CHARS, clip};
+use ukai_domain::secretary::{ENTRY_CHARS, Entry, EntryKind, SUMMARY_CHARS, clip};
 
 /// The entries of `history`, oldest first, each clipped.
 pub fn entries(history: &[Value]) -> Vec<Entry> {

@@ -223,7 +223,7 @@ fn description_problems(description: &str) -> impl Iterator<Item = DescriptionPr
 }
 
 /// Whether `c` renders as nothing or reorders what is around it, as
-/// `ukai_core::knowledge` refuses in notes.
+/// `ukai_domain::knowledge` refuses in notes.
 fn invisible(c: char) -> bool {
     matches!(
         u32::from(c),

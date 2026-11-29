@@ -1,4 +1,4 @@
-//! The agent's review of its checkout's changes ([`ukai_acp::review`]),
+//! The agent's review of its checkout's changes ([`ukai_domain::review`]),
 //! kept in a file of the relay's own next to the previews, so the checkout
 //! stays clean. The MCP server writes it (`review_diff`, `reply_annotation`),
 //! `GET /diff` sends it along with the diff (`crate::checkout`), and
@@ -18,8 +18,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use ukai_acp::review::{AnnotateRequest, Author, REVIEW_PATH, Review};
-use ukai_core::annotation;
+use ukai_domain::annotation;
+use ukai_domain::review::{AnnotateRequest, Author, REVIEW_PATH, Review};
 
 /// The review in `file`; `None` when the agent has written none, or it
 /// cannot be read.
@@ -86,7 +86,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, header};
     use tower::ServiceExt;
-    use ukai_acp::review::Annotation;
+    use ukai_domain::review::Annotation;
 
     use super::*;
 

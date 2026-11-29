@@ -16,6 +16,7 @@ rust-version = "1.97"
 ukai-acp = { path = "crates/ukai-acp" }
 ukai-config = { path = "crates/ukai-config" }
 ukai-core = { path = "crates/ukai-core" }
+ukai-domain = { path = "crates/ukai-domain" }
 ukai-proto = { path = "crates/ukai-proto" }
 ukai-relay = { path = "crates/ukai-relay" }
 ukai-store = { path = "crates/ukai-store" }

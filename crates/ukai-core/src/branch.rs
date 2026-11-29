@@ -10,7 +10,7 @@
 //! characters are recorded or passed.
 
 use serde::{Deserialize, Serialize};
-use ukai_acp::checkout::CommandOutput;
+use ukai_domain::checkout::CommandOutput;
 
 use crate::ProjectId;
 

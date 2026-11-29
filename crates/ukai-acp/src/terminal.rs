@@ -18,66 +18,19 @@ use std::path::{Path, PathBuf};
 
 use futures::{SinkExt, StreamExt};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use ukai_config::{AgentSpec, Source};
+use ukai_domain::terminal::{Control, Size, TERMINAL_PATH};
 
 use crate::gateway::GatewayAgent;
 use crate::ports::{UpgradeError, upgrade};
 use crate::reports::endpoint_base;
 use crate::{PaneWorkspace, ResolveError};
 
-/// Suffix of an agent's ACP endpoint (and the relay's path) that upgrades to
-/// a WebSocket carrying a shell in the workspace's checkout.
-pub const TERMINAL_PATH: &str = "/terminal";
-
 /// Bytes read from the terminal at a time.
 const CHUNK: usize = 16 * 1024;
-
-/// A terminal's size in character cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Size {
-    pub cols: u16,
-    pub rows: u16,
-}
-
-impl Default for Size {
-    fn default() -> Self {
-        Self { cols: 80, rows: 24 }
-    }
-}
-
-impl Size {
-    /// The size kept within what a terminal can be: at least one cell, and
-    /// not so large that a bad request costs the shell its memory.
-    pub fn clamped(self) -> Self {
-        Self {
-            cols: self.cols.clamp(1, 1000),
-            rows: self.rows.clamp(1, 500),
-        }
-    }
-
-    fn pty(self) -> PtySize {
-        PtySize {
-            rows: self.rows,
-            cols: self.cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        }
-    }
-}
-
-/// A text frame on a terminal's WebSocket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Control {
-    /// From the client: the terminal is now this size.
-    Resize(Size),
-    /// From the server: the shell exited, with this code when it has one.
-    Exit { code: Option<i32> },
-}
 
 /// What a terminal does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +124,15 @@ pub fn open(
 }
 
 /// The user's shell, as a login shell, in `root`.
+fn pty(size: Size) -> PtySize {
+    PtySize {
+        rows: size.rows,
+        cols: size.cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
 fn shell(root: &Path) -> CommandBuilder {
     let mut command = CommandBuilder::new_default_prog();
     command.cwd(root);
@@ -188,7 +150,7 @@ async fn run_local(
     mut input: mpsc::UnboundedReceiver<Input>,
     events: &mpsc::UnboundedSender<TerminalEvent>,
 ) -> Option<TerminalEvent> {
-    let pair = match native_pty_system().openpty(size.pty()) {
+    let pair = match native_pty_system().openpty(pty(size)) {
         Ok(pair) => pair,
         Err(error) => {
             return Some(TerminalEvent::Failed(format!(
@@ -251,7 +213,7 @@ async fn run_local(
                     let _ = keys.send(bytes);
                 }
                 Some(Input::Resize(size)) => {
-                    if let Err(error) = master.resize(size.pty()) {
+                    if let Err(error) = master.resize(pty(size)) {
                         tracing::debug!(%error, "cannot resize a terminal");
                     }
                 }

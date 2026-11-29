@@ -78,7 +78,7 @@ pub fn authorized(gateway: &Gateway, headers: &HeaderMap) -> bool {
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .is_some_and(|presented| ukai_core::secret::same_secret(token, presented))
+        .is_some_and(|presented| ukai_domain::secret::same_secret(token, presented))
 }
 
 /// [`authorized`], or the denial.

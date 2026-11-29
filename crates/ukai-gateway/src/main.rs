@@ -305,8 +305,9 @@ fn grpc(gateway: Arc<Gateway>) -> Router {
     .add_service(
         web.layer(
             // An upload carries a file, past tonic's 4 MiB of a message.
-            FilesServer::new(api.clone())
-                .max_decoding_message_size(ukai_acp::checkout::MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD),
+            FilesServer::new(api.clone()).max_decoding_message_size(
+                ukai_domain::checkout::MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD,
+            ),
         ),
     )
     .add_service(web.layer(CommandsServer::new(api.clone())))
@@ -400,7 +401,7 @@ async fn with_publications(gateway: &Gateway, workspace: &str, response: Respons
             return StatusCode::BAD_GATEWAY.into_response();
         }
     };
-    let Ok(listing) = serde_json::from_slice::<ukai_acp::reports::Listing>(&bytes) else {
+    let Ok(listing) = serde_json::from_slice::<ukai_domain::report::Listing>(&bytes) else {
         return Response::from_parts(parts, bytes.into());
     };
     let listing = reports::annotate(gateway, workspace, listing).await;
@@ -426,7 +427,7 @@ async fn remove_report(
     uri: Uri,
 ) -> Response {
     let target = reports_target(uri.path())
-        .and_then(|(id, suffix)| Some((id, suffix.strip_prefix(ukai_acp::reports::FILES_PATH)?)));
+        .and_then(|(id, suffix)| Some((id, suffix.strip_prefix(ukai_domain::report::FILES_PATH)?)));
     let Some((id, path)) = target else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -446,7 +447,7 @@ async fn remove_report(
     if let Some(endpoint) = running {
         let sent = gateway
             .http
-            .delete(endpoint.reports_url(&format!("{}{path}", ukai_acp::reports::FILES_PATH)))
+            .delete(endpoint.reports_url(&format!("{}{path}", ukai_domain::report::FILES_PATH)))
             .bearer_auth(&endpoint.token)
             .timeout(REPORT_TIMEOUT)
             .send()
@@ -491,7 +492,7 @@ async fn remove_report(
 /// running: the listing, saying when the copy was taken, or one file. 410
 /// as before when there is no copy to read.
 async fn from_archive(archive: &Archive, id: &str, workspace: &str, suffix: &str) -> Response {
-    let answer = match suffix.strip_prefix(ukai_acp::reports::FILES_PATH) {
+    let answer = match suffix.strip_prefix(ukai_domain::report::FILES_PATH) {
         None => archive
             .listing(workspace)
             .await
@@ -591,7 +592,7 @@ async fn forward(
 async fn terminal(
     State(gateway): State<Arc<Gateway>>,
     Path(id): Path<String>,
-    size: Result<Query<ukai_acp::terminal::Size>, QueryRejection>,
+    size: Result<Query<ukai_domain::terminal::Size>, QueryRejection>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {

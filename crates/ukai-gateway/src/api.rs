@@ -10,14 +10,14 @@
 use std::sync::Arc;
 
 use tonic::{Request, Response, Status};
-use ukai_acp::checkout::{
+use ukai_domain::checkout::{
     CheckoutDiff, CommandOutput, DiffBase, FileListing, MAX_UPLOAD_BYTES, RUN_TIMEOUT, RunRequest,
     Uploaded,
 };
-use ukai_acp::flows::{FlowListing, Order, Ordered, RunChunk};
-use ukai_acp::ports::PortListing;
-use ukai_acp::review::{AnnotateRequest, Review};
-use ukai_core::schedule::{ScheduleInfo, ScheduleSpec, Trigger};
+use ukai_domain::flow::{FlowListing, Order, Ordered, RunChunk};
+use ukai_domain::ports::PortListing;
+use ukai_domain::review::{AnnotateRequest, Review};
+use ukai_domain::schedule::{ScheduleInfo, ScheduleSpec, Trigger};
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::gateway::v1::schedule_change::Outcome as Change;
 
@@ -213,7 +213,7 @@ impl gw::ports_server::Ports for Api {
 /// `/<run>` under the relay's flows, or INVALID_ARGUMENT when `run` is no
 /// run id: an id is the name of a folder, and goes into a URL as it is.
 fn run_suffix(run: &str) -> Result<String, Status> {
-    ukai_acp::flows::run_id(run)
+    ukai_domain::flow::run_id(run)
         .map(|run| format!("/{run}"))
         .ok_or_else(|| Status::invalid_argument(format!("`{run}` is not a run id")))
 }
@@ -422,7 +422,7 @@ impl gw::commands_server::Commands for Api {
 pub(crate) fn spec(spec: Option<gw::ScheduleSpec>) -> Result<ScheduleSpec, Status> {
     spec.ok_or_else(|| Status::invalid_argument("the request has no schedule"))?
         .try_into()
-        .map_err(|error: ukai_acp::schedules::wire::Malformed| {
+        .map_err(|error: ukai_domain::schedule::wire::Malformed| {
             Status::invalid_argument(error.to_string())
         })
 }

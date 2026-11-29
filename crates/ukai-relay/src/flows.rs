@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
-use ukai_acp::flows::RunState;
+use ukai_domain::flow::RunState;
 
 use crate::hub::PromptRefused;
 use crate::mcp::flows::{Wait, report, waiting};
@@ -39,7 +39,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use ukai_acp::flows::{FLOWS_PATH, FlowError, Order, ReadQuery, Store, blocking};
+use ukai_acp::flows::{FlowError, Store, blocking};
+use ukai_domain::flow::{FLOWS_PATH, Order, ReadQuery};
 
 /// `GET /flows`, and `GET` and `POST /flows/{run}`, for the checkout at
 /// `root`.
@@ -194,7 +195,7 @@ mod tests {
     use axum::http::Request;
     use rstest::rstest;
     use tower::ServiceExt;
-    use ukai_acp::flows::{FlowListing, Ordered, RunChunk, RunState};
+    use ukai_domain::flow::{FlowListing, Ordered, RunChunk, RunState};
 
     use super::*;
 

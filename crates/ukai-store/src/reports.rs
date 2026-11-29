@@ -9,7 +9,7 @@
 //! workspace, session, and path (the record id), so publishing again only
 //! moves its time; a report the user deletes is forgotten for every session.
 //! The gateway names the workspace from the pod's Job and this service
-//! believes it; what a publication may be is `ukai_core::publication`'s.
+//! believes it; what a publication may be is `ukai_domain::publication`'s.
 
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ use surrealdb::Surreal;
 use surrealdb::engine::any::Any;
 use tokio::sync::OnceCell;
 use tonic::{Request, Response, Status};
-use ukai_core::publication::{self, Publication, Published, WORKSPACE_MAX};
+use ukai_domain::publication::{self, Publication, Published, WORKSPACE_MAX};
 use ukai_proto::reports::v1 as pb;
 
 use crate::db::StoreConfig;

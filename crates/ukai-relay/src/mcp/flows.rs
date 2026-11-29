@@ -16,8 +16,9 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use ukai_acp::flows::{FlowError, Order, RunState, StartRequest, Store};
-use ukai_core::flow;
+use ukai_acp::flows::{FlowError, Store};
+use ukai_domain::flow;
+use ukai_domain::flow::{Order, RunState, StartRequest};
 
 const RUN_FLOW: &str = "run_flow";
 const READ_FLOW: &str = "read_flow";

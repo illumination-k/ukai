@@ -5,7 +5,7 @@
 //! agent's tool calls, and they go to an agent pane working in the same
 //! checkout, with its next prompt.
 //!
-//! A gateway agent may have reviewed its changes ([`ukai_acp::review`]): its
+//! A gateway agent may have reviewed its changes ([`ukai_domain::review`]): its
 //! summary shows above the diff, and its annotations under the lines they
 //! are about, filtered by priority, tag, and whether they are resolved. A
 //! reply goes into the annotation's thread and, as a comment naming it, to
@@ -15,12 +15,12 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 use ukai_acp::Checkout;
-use ukai_acp::checkout::{CheckoutDiff, DiffBase};
-use ukai_acp::review::{AnnotateRequest, Annotation, Priority, Review};
 use ukai_core::annotation::{self, Filter, Placement};
 use ukai_core::diff::{self, ChangeKind, FileChange};
 use ukai_core::review::PULL_REQUEST_PROMPT;
 use ukai_core::{PaneContent, PaneId, ProjectId, ReportSource, sidebar};
+use ukai_domain::checkout::{CheckoutDiff, DiffBase};
+use ukai_domain::review::{AnnotateRequest, Annotation, Priority, Review};
 
 use crate::agent_pane::{agent_idle, ask, use_review};
 use crate::diff_view::{AnnotationCard, DiffLines, LineNote, NoteActions};

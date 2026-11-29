@@ -10,9 +10,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dioxus::prelude::*;
-use ukai_acp::metrics::{Group, MetricsReader, Summary, TurnRecord, TurnsSummary};
+use ukai_acp::metrics::MetricsReader;
 use ukai_core::metrics::{age_label, count_label, duration_label, percent};
 use ukai_core::{PaneContent, ProjectId, ReportSource};
+use ukai_domain::metrics::{Group, Summary, TurnRecord, TurnsSummary};
 
 use crate::follow::poll;
 use crate::icons::{Icon, Svg};

@@ -18,9 +18,9 @@ use time::{OffsetDateTime, UtcOffset};
 use ukai_acp::schedules::{SchedulesEndpoint, SchedulesError};
 use ukai_acp::{PaneWorkspace, WorkspaceScope};
 use ukai_config::AgentSpec;
-use ukai_core::schedule::{self, Outcome, Run, ScheduleInfo, ScheduleSpec, Task, Trigger};
 use ukai_core::sidebar::{Fold, Node};
 use ukai_core::{PaneContent, PaneId, ProjectId};
+use ukai_domain::schedule::{self, Outcome, Run, ScheduleInfo, ScheduleSpec, Task, Trigger};
 
 use crate::agent_pane::connect;
 use crate::alert;

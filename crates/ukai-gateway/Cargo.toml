@@ -35,7 +35,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 ukai-acp = { workspace = true }
 ukai-config = { workspace = true }
-ukai-core = { workspace = true }
+ukai-domain = { workspace = true }
 ukai-proto = { workspace = true }
 
 [dev-dependencies]

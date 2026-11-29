@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use ukai_acp::SlashCommand;
-use ukai_acp::checkout::FileListing;
+use ukai_domain::checkout::FileListing;
 
 use crate::{mention, slash};
 

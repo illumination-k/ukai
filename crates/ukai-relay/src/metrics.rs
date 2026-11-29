@@ -9,7 +9,8 @@ use std::collections::HashMap;
 use std::time::{Instant, SystemTime};
 
 use ukai_acp::SessionEvent;
-use ukai_acp::metrics::{MetricsEndpoint, Recorder, TurnRecord};
+use ukai_acp::metrics::{MetricsEndpoint, Recorder};
+use ukai_domain::metrics::TurnRecord;
 
 /// A [`Recorder`] per session, fed the hub's [`crate::hub::Output::Metered`].
 pub struct Meter {

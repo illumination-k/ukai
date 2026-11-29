@@ -18,7 +18,7 @@
 //!   kept outside the checkout ([`ukai_acp::checkout::store_upload`]) and
 //!   answered with its path, which the prompt then links: the agent cannot
 //!   read the user's machine. 422 for one without a name, 413 for one over
-//!   [`ukai_acp::checkout::MAX_UPLOAD_BYTES`].
+//!   [`ukai_domain::checkout::MAX_UPLOAD_BYTES`].
 //!
 //! All want the relay's token, like everything but `/health`.
 
@@ -30,8 +30,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use ukai_acp::checkout::{
-    self, DIFF_PATH, DiffQuery, FILES_PATH, MAX_UPLOAD_BYTES, RUN_PATH, RunRequest, UPLOAD_PATH,
+use ukai_acp::checkout;
+use ukai_domain::checkout::{
+    DIFF_PATH, DiffQuery, FILES_PATH, MAX_UPLOAD_BYTES, RUN_PATH, RunRequest, UPLOAD_PATH,
     UploadQuery, Uploaded,
 };
 
@@ -124,7 +125,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{Request, header};
     use tower::ServiceExt;
-    use ukai_acp::checkout::{CommandOutput, FileListing};
+    use ukai_domain::checkout::{CommandOutput, FileListing};
 
     use super::*;
 

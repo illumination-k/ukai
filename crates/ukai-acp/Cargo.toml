@@ -32,6 +32,7 @@ tonic-web = { workspace = true }
 tower = { workspace = true }
 tracing = { workspace = true }
 ukai-config = { workspace = true }
+ukai-domain = { workspace = true }
 ukai-proto = { workspace = true }
 
 # `${keychain:NAME}` references; already in the tree through native-tls.

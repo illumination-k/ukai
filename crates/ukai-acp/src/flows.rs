@@ -11,31 +11,24 @@
 //! messages to its agents through ayaito's own command line ([`order`]):
 //! what the relay serves next to `/acp` for the agent's workspace, and what
 //! the app does itself for a project on this machine. [`Flows`] is either,
-//! as a pane reads it; `ukai_core::flow` says what the files mean.
+//! as a pane reads it; `ukai_domain::flow` says what the files mean.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use ukai_config::{AgentSpec, Source};
+use ukai_domain::flow::{
+    FlowListing, MAX_CHUNK, Order, Ordered, RUNS_LISTED, RunChunk, RunState, RunSummary,
+    StartRequest, run_id,
+};
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::gateway::v1::flows_client::FlowsClient;
 
 use crate::gateway::GatewayAgent;
 use crate::grpc::{self, Channel};
 use crate::{PaneWorkspace, ResolveError};
-
-/// Where a relay lists the runs of its checkout (JSON, for the gateway);
-/// `/<run id>` under it reads one, and a POST there sends an [`Order`].
-pub const FLOWS_PATH: &str = "/flows";
-
-/// How many runs a listing carries at most, the ones written last.
-pub const RUNS_LISTED: usize = 100;
-
-/// How much of a run's events one read carries at most; the rest follows
-/// from [`RunChunk::next`].
-pub const MAX_CHUNK: usize = 512 * 1024;
 
 /// How much of a run's result a read carries.
 const MAX_RESULT: usize = 64 * 1024;
@@ -45,128 +38,6 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How long ayaito may take to pass an order on.
 const ORDER_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// What a relay answers at [`FLOWS_PATH`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FlowListing {
-    /// The runs kept for the checkout, the one written last first.
-    pub runs: Vec<RunSummary>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunSummary {
-    /// The run's id: the name of its folder.
-    pub id: String,
-    pub state: RunState,
-    /// When it last wrote something, in milliseconds since the epoch by the
-    /// clock of the machine it runs on.
-    pub at: u64,
-}
-
-/// How far a run is.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RunState {
-    /// No result yet.
-    #[default]
-    Running,
-    Done,
-    /// A node found nothing to do: an early end, as a success.
-    Stopped,
-    /// It failed, or its process ended without a result.
-    Failed,
-}
-
-impl RunState {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Done => "done",
-            Self::Stopped => "stopped",
-            Self::Failed => "failed",
-        }
-    }
-}
-
-/// A run's graph, and its events from an offset on.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunChunk {
-    /// The flow as ayaito's `toGraph` describes it, as JSON.
-    pub graph: String,
-    /// Whole lines of the run's `events.jsonl` from the offset asked for.
-    pub events: String,
-    /// Where to read on from.
-    pub next: u64,
-    pub state: RunState,
-    /// What the run answered when it ended, as JSON, cut when long.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub result: Option<String>,
-}
-
-/// The query of a read.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-pub struct ReadQuery {
-    #[serde(default)]
-    pub after: u64,
-}
-
-/// Something to tell a run: with a `message`, the agent of `node` reads it
-/// and goes on with its task; without one, that agent is stopped and answers
-/// from what it has done, or without a `node` either, the run is stopped.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Order {
-    /// The agent to reach: its node's name, `name#item` in a forEach, or
-    /// its session's id.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-}
-
-impl Order {
-    /// What is wrong with it, if anything.
-    fn problem(&self) -> Option<&'static str> {
-        let one_line = |text: &str| !text.trim().is_empty() && !text.chars().any(char::is_control);
-        match (&self.node, &self.message) {
-            (Some(node), _) if !one_line(node) => Some("the node to reach is not a name"),
-            (None, Some(_)) => Some("a message needs the node whose agent it is for"),
-            (_, Some(message)) if message.trim().is_empty() => Some("the message is empty"),
-            _ => None,
-        }
-    }
-}
-
-/// What ayaito said of an order.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Ordered {
-    pub said: String,
-}
-
-/// A flow for [`start`] to run.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct StartRequest {
-    /// What the run id starts with.
-    pub name: Option<String>,
-    /// The TypeScript module whose default export is the flow. Absent to
-    /// run the flow saved with `run` again.
-    pub script: Option<String>,
-    /// The flow's input, as JSON. Absent, the script's export named `input`.
-    pub input: Option<serde_json::Value>,
-    /// The id of an earlier run to resume from its checkpoints.
-    pub run: Option<String>,
-}
-
-/// `text` if a run can have it as its id: the name of a folder, and an
-/// argument that is no option.
-pub fn run_id(text: &str) -> Option<&str> {
-    let named = !text.is_empty()
-        && text.len() <= 128
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
-        && !text.starts_with(['.', '-']);
-    named.then_some(text)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FlowError {
@@ -666,84 +537,6 @@ pub async fn order(
         .find(|text| !text.is_empty())
         .unwrap_or_else(|| "ayaito refused".to_owned());
     Err(FlowError::Refused(why))
-}
-
-impl From<RunState> for gw::FlowState {
-    fn from(state: RunState) -> Self {
-        match state {
-            RunState::Running => Self::Running,
-            RunState::Done => Self::Done,
-            RunState::Stopped => Self::Stopped,
-            RunState::Failed => Self::Failed,
-        }
-    }
-}
-
-impl From<gw::FlowState> for RunState {
-    fn from(state: gw::FlowState) -> Self {
-        match state {
-            gw::FlowState::Running => Self::Running,
-            gw::FlowState::Done => Self::Done,
-            gw::FlowState::Stopped => Self::Stopped,
-            gw::FlowState::Failed => Self::Failed,
-        }
-    }
-}
-
-impl From<FlowListing> for gw::FlowListing {
-    fn from(listing: FlowListing) -> Self {
-        Self {
-            runs: listing
-                .runs
-                .into_iter()
-                .map(|run| gw::FlowSummary {
-                    id: run.id,
-                    state: gw::FlowState::from(run.state).into(),
-                    at: run.at,
-                })
-                .collect(),
-        }
-    }
-}
-
-impl From<gw::FlowListing> for FlowListing {
-    fn from(listing: gw::FlowListing) -> Self {
-        Self {
-            runs: listing
-                .runs
-                .into_iter()
-                .map(|run| RunSummary {
-                    state: run.state().into(),
-                    id: run.id,
-                    at: run.at,
-                })
-                .collect(),
-        }
-    }
-}
-
-impl From<RunChunk> for gw::FlowRun {
-    fn from(chunk: RunChunk) -> Self {
-        Self {
-            graph: chunk.graph,
-            events: chunk.events,
-            next: chunk.next,
-            state: gw::FlowState::from(chunk.state).into(),
-            result: chunk.result,
-        }
-    }
-}
-
-impl From<gw::FlowRun> for RunChunk {
-    fn from(run: gw::FlowRun) -> Self {
-        Self {
-            state: run.state().into(),
-            graph: run.graph,
-            events: run.events,
-            next: run.next,
-            result: run.result,
-        }
-    }
 }
 
 /// Where a pane's flows run: where its agent works.

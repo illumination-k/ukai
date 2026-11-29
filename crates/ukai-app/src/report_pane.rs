@@ -7,7 +7,7 @@
 //! a permission request, close a project). Each report pane instead gets a
 //! separate child web view with no IPC handler and no storage that outlives
 //! it, which loads only its own files through the `ukai-report` protocol
-//! (see [`ukai_core::report`]).
+//! (see [`ukai_domain::report`]).
 //!
 //! The child view is native, so it sits above the app's DOM; see
 //! [`crate::child_view`] for how the pane keeps it in place.
@@ -32,9 +32,9 @@ use ukai_acp::ReportsEndpoint;
 use ukai_acp::reports::ReportsError;
 use ukai_core::markdown::LINK_SCHEMES;
 use ukai_core::publication::Sessions;
-use ukai_core::report::{self, CONFINED_CSP, IMAGE_VIEW_QUERY, ReportFile, ReportKind};
 use ukai_core::sidebar::{Fold, Node};
 use ukai_core::{PaneContent, PaneId, ProjectId, ReportSource};
+use ukai_domain::report::{self, CONFINED_CSP, IMAGE_VIEW_QUERY, ReportFile, ReportKind};
 
 use crate::child_view::{ChildView, use_child_view};
 use crate::follow::{self, Workspace};

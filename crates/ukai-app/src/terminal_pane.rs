@@ -20,9 +20,10 @@ use base64::Engine as _;
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use tokio::sync::mpsc;
-use ukai_acp::terminal::{Size, Terminal, TerminalEvent, TerminalPlace};
+use ukai_acp::terminal::{Terminal, TerminalEvent, TerminalPlace};
 use ukai_core::terminal::Backlog;
 use ukai_core::{Layout, PaneContent, PaneId, ProjectId, ReportSource};
+use ukai_domain::terminal::Size;
 
 use crate::layout::launch_target;
 use crate::projects::{AppSignals, at_place};

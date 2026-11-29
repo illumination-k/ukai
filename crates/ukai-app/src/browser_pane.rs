@@ -19,9 +19,9 @@ use std::time::Duration;
 
 use dioxus::desktop::wry::{NewWindowResponse, Rect, WebView, WebViewBuilder};
 use dioxus::prelude::*;
-use ukai_acp::ports::preview_path;
 use ukai_acp::{PaneWorkspace, Tunnel};
 use ukai_core::{PaneId, ProjectId, ReportSource};
+use ukai_domain::ports::preview_path;
 
 use crate::child_view::{ChildView, View, use_child_view};
 use crate::follow::{self, Workspace};

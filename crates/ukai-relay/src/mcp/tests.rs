@@ -6,7 +6,7 @@ use std::path::Path;
 use rstest::rstest;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use ukai_acp::knowledge::{Approved, ApprovedSummary, Editor, Provenance};
+use ukai_domain::knowledge::{Approved, ApprovedSummary, Editor, Provenance};
 
 use super::*;
 
@@ -80,7 +80,7 @@ impl Notes for Fake {
 
     async fn put(&self, name: &str, write: &NoteWrite) -> Result<Note, KnowledgeError> {
         self.check()?;
-        let problems = ukai_core::knowledge::problems(name, &write.spec);
+        let problems = ukai_domain::knowledge::problems(name, &write.spec);
         if !problems.is_empty() {
             return Err(KnowledgeError::Refused(
                 problems.iter().map(ToString::to_string).collect(),

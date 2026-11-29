@@ -7,10 +7,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use serde_json::{Value, json};
-use ukai_acp::schedules::{Outcome, ScheduleInfo, ScheduleSpec, Task};
-use ukai_acp::secretary::{
-    SUMMARY_CHARS, SecretaryEndpoint, SecretaryError, TRANSCRIPT_DEFAULT, clip, unmarked,
-};
+use ukai_acp::secretary::{SecretaryEndpoint, SecretaryError};
+use ukai_domain::schedule::{Outcome, ScheduleInfo, ScheduleSpec, Task};
+use ukai_domain::secretary::{SUMMARY_CHARS, TRANSCRIPT_DEFAULT, clip, unmarked};
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::gateway::v1::schedule_change::Outcome as Change;
 
@@ -772,7 +771,7 @@ mod tests {
 
     fn schedule(agent: &str, id: &str, spec: ScheduleSpec) -> ScheduleInfo {
         ScheduleInfo {
-            schedule: ukai_acp::schedules::Schedule {
+            schedule: ukai_domain::schedule::Schedule {
                 id: id.into(),
                 agent: agent.into(),
                 spec,
@@ -898,8 +897,8 @@ mod tests {
         command.schedule.spec.task = Task::Command {
             command: "make lint".into(),
         };
-        command.last_run = Some(ukai_acp::schedules::Run {
-            trigger: ukai_acp::schedules::Trigger::Schedule,
+        command.last_run = Some(ukai_domain::schedule::Run {
+            trigger: ukai_domain::schedule::Trigger::Schedule,
             started: 1_795_824_000,
             finished: Some(1_795_824_060),
             outcome: Outcome::Failed {
@@ -914,7 +913,10 @@ mod tests {
                 schedule(
                     "aide",
                     "a1",
-                    spec(&ukai_acp::secretary::marked("aide", "triage\nthe issues")),
+                    spec(&ukai_domain::secretary::marked(
+                        "aide",
+                        "triage\nthe issues",
+                    )),
                 )
                 .into(),
                 command.into(),
@@ -989,7 +991,7 @@ mod tests {
                 schedule(
                     "claude",
                     "s1",
-                    spec(&ukai_acp::secretary::marked("aide", "triage")),
+                    spec(&ukai_domain::secretary::marked("aide", "triage")),
                 )
                 .into(),
             ],
@@ -1011,7 +1013,7 @@ mod tests {
             ScheduleSpec {
                 cron: "30 8 * * 1-5".into(),
                 enabled: false,
-                ..spec(&ukai_acp::secretary::marked("aide", "triage"))
+                ..spec(&ukai_domain::secretary::marked("aide", "triage"))
             }
         );
     }

@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
-use ukai_acp::checkout::MAX_UPLOAD_BYTES;
 use ukai_acp::{Attachment, PromptCaps};
+use ukai_domain::checkout::MAX_UPLOAD_BYTES;
 
 /// Largest image sent inline.
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;

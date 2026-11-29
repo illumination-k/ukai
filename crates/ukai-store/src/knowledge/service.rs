@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::OnceCell;
 use tonic::{Request, Response, Status};
-use ukai_acp::knowledge::wire;
-use ukai_core::knowledge::{Editor, Note, NoteSpec, NoteWrite};
+use ukai_domain::knowledge::wire;
+use ukai_domain::knowledge::{Editor, Note, NoteSpec, NoteWrite};
 use ukai_proto::knowledge::v1 as pb;
 use ukai_proto::knowledge::v1::change_response::Outcome;
 
@@ -264,7 +264,7 @@ pub fn authorize(token: String) -> impl FnMut(Request<()>) -> Result<Request<()>
             .get("authorization")
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "));
-        if presented.is_some_and(|presented| ukai_core::secret::same_secret(&token, presented)) {
+        if presented.is_some_and(|presented| ukai_domain::secret::same_secret(&token, presented)) {
             Ok(request)
         } else {
             Err(Status::unauthenticated(

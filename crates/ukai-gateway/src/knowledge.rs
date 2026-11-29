@@ -16,7 +16,7 @@ use axum::http::HeaderMap;
 use tonic::metadata::{Ascii, MetadataValue};
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request, Response, Status};
-use ukai_core::knowledge::Editor;
+use ukai_domain::knowledge::Editor;
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::knowledge::v1 as pb;
 use ukai_proto::knowledge::v1::knowledge_store_client::KnowledgeStoreClient;

@@ -19,8 +19,7 @@ tonic = { workspace = true }
 tonic-health = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-ukai-acp = { workspace = true }
-ukai-core = { workspace = true }
+ukai-domain = { workspace = true }
 ukai-proto = { workspace = true }
 
 [dev-dependencies]

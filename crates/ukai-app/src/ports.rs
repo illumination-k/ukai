@@ -12,11 +12,12 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 use ukai_acp::PortsEndpoint;
-use ukai_acp::ports::{PortListing, PortsError, Preview};
+use ukai_acp::ports::PortsError;
 use ukai_config::AgentSpec;
 use ukai_core::browser::{new_previews, parse_target};
 use ukai_core::sidebar::{Fold, Node};
 use ukai_core::{Direction, PaneContent, PaneId, ProjectId, ReportSource};
+use ukai_domain::ports::{PortListing, Preview};
 
 use crate::follow::{Endpoints, Workspace, followed, relist, workspaces};
 use crate::icons::{Icon, Svg};
@@ -442,7 +443,7 @@ pub fn PortPrompt(on_open: EventHandler<(u16, String)>, on_cancel: EventHandler<
 
 #[cfg(test)]
 mod tests {
-    use ukai_acp::ports::ListeningPort;
+    use ukai_domain::ports::ListeningPort;
 
     use super::*;
 
