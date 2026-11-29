@@ -8,6 +8,7 @@ use tonic::{Request, Response, Status};
 use tonic_web::GrpcWebLayer;
 use tower::Layer;
 use ukai_config::WorkspaceScope;
+use ukai_domain::knowledge::{Editor, NoteSpec, Provenance};
 use ukai_proto::gateway::v1::knowledge_server::{Knowledge, KnowledgeServer};
 use ukai_proto::gateway::v1::workspace_knowledge_server::{
     WorkspaceKnowledge, WorkspaceKnowledgeServer,

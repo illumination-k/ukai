@@ -1,7 +1,7 @@
 //! The gRPC services between ukai's parts, generated from `proto/`: nothing
 //! but the generated messages, clients, and servers. What the messages mean
 //! in the rest of ukai, and the conversions to the types it works with, are
-//! where those types are (`ukai_acp::knowledge`).
+//! where those types are (`ukai_domain::knowledge::wire`).
 
 /// `ukai.knowledge.v1`: the notes `ukai-store` keeps for the gateway.
 pub mod knowledge {

@@ -74,19 +74,25 @@ ukai はこの2クレートの上に乗る。プロトコルのワイヤ実装�
 
 ### Crates
 
-| crate          | kind      | 役割                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| -------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ukai-config`  | lib       | `ukai.toml` のスキーマ（serde 型）、読み込み、変数展開、検証。I/O 以外は純粋関数で、テストの主戦場。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `ukai-acp`     | lib       | エージェント接続。`AgentSpec` → トランスポート選択 → ACP client 接続、セッション操作、`SessionEvent` への正規化。gateway エージェントのレポート・ポート（とそこへのトンネル `ports`）・スケジュール・ナレッジのクライアント。エージェントの checkout のファイル一覧・コマンド実行・差分（`checkout`）とそのレビュー（`review`）、ayaito の run の読み出し・起動・指示（`flows`）。UI に依存しない。                                                                                                                                                                                                        |
-| `ukai-core`    | lib       | アプリ状態のモデル（実行時のタブ/pane 木 `Layout`、会話ログ `Transcript`、レポートの列挙と配信 `report`、発言の Markdown `markdown`、差分とレビュー `review`、添付 `attachment`、ブラウザ pane のポート指定とプレビュー `browser`、エージェント設定の表示 `config`、パレットの照合 `palette`、スラッシュコマンドの補完 `slash`、送った発言の呼び戻し `recall`、`@` のファイル補完 `mention`、`!` のコマンドの送り方 `shell`、`git diff` の読み取り `diff`、エージェントのレビューの規則 `annotation`、サイドバーの木と開閉 `sidebar`、ayaito の run の状態と配置 `flow`）。UI フレームワークに依存しない。 |
-| `ukai-voice`   | lib       | 音声入力。マイクの録音（`cpal`）と whisper.cpp（`whisper-rs`）による端末内の文字起こし。変換（ダウンミックス・リサンプル・下書きへの差し込み）は純粋関数の `audio` に置く。                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `ukai-app`     | bin       | Dioxus desktop UI。`ukai` バイナリ。状態は `ukai-core` を Signal で包むだけに留める。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `ukai-relay`   | bin + lib | stdio エージェントを子に持ち、`/acp`（HTTP/SSE・WebSocket）で出す。セッションと履歴を接続より長く保ち、再接続に `session/load` の再生で答える。                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `ukai-gateway` | bin       | Kubernetes の namespace に 1 つ。`gateway.toml` のエージェントを `/agents/<id>/acp` で出し、ワークスペースごとの Pod を用意して中の relay に中継する。                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `ukai-store`   | bin       | ナレッジのノートと、どのセッションがどのレポートを出したか（後述「セッションのレポート」）を SurrealDB に持ち、gateway にだけ gRPC（`ukai.knowledge.v1.KnowledgeStore`・`ukai.reports.v1.ReportStore`）で答える。                                                                                                                                                                                                                                                                                                                                                                                          |
-| `ukai-proto`   | lib       | 部品の間の gRPC の `.proto` と、そこから生成した message・client・server だけ。`protox` でコンパイルするのでビルドに `protoc` は要らない。ukai の型との変換は型の側（`ukai_acp::knowledge::wire`）に置く。                                                                                                                                                                                                                                                                                                                                                                                                 |
+| crate          | kind      | 役割                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ukai-config`  | lib       | `ukai.toml` のスキーマ（serde 型）、読み込み、変数展開、検証。I/O 以外は純粋関数で、テストの主戦場。                                                                                                                                                                                                                                                                                                                                 |
+| `ukai-domain`  | lib       | 部品（アプリ・relay・gateway・store）がやり取りするもの: 型、wire との変換（`ukai-proto` の message や JSON）、relay が出すパス、そして両端が同じ判定をするための規則（ノート・スケジュール・公開・レビューの検査、レポートの列挙と配信 `report`、ayaito の run の読み取り `flow`、トークンの比較 `secret`）。何にも接続しない: HTTP クライアントも ACP も非同期ランタイムも持たないので、サーバー側（store・gateway）が軽く使える。 |
+| `ukai-acp`     | lib       | エージェント接続。`AgentSpec` → トランスポート選択 → ACP client 接続、セッション操作、`SessionEvent` への正規化。gateway エージェントの付帯機能（レポート・ポートとトンネル・スケジュール・ナレッジ・メトリクス・秘書）のクライアントと、checkout の操作（ファイル一覧・コマンド実行・差分・ターミナル・ayaito の run）の実装。やり取りする型は持たず `ukai-domain` のものを使う。UI に依存しない。                                  |
+| `ukai-core`    | lib       | アプリ状態のモデル（実行時のタブ/pane 木 `Layout`、会話ログ `Transcript`、発言の Markdown、差分の読み取りと表示、添付、パレット、補完、サイドバー、キーマップ、flow の配置など pane が見せるもの）。アプリだけが使い、UI フレームワークに依存しない。                                                                                                                                                                                |
+| `ukai-voice`   | lib       | 音声入力。マイクの録音（`cpal`）と whisper.cpp（`whisper-rs`）による端末内の文字起こし。変換（ダウンミックス・リサンプル・下書きへの差し込み）は純粋関数の `audio` に置く。                                                                                                                                                                                                                                                          |
+| `ukai-app`     | bin       | Dioxus desktop UI。`ukai` バイナリ。状態は `ukai-core` を Signal で包むだけに留める。                                                                                                                                                                                                                                                                                                                                                |
+| `ukai-relay`   | bin + lib | stdio エージェントを子に持ち、`/acp`（HTTP/SSE・WebSocket）で出す。セッションと履歴を接続より長く保ち、再接続に `session/load` の再生で答える。                                                                                                                                                                                                                                                                                      |
+| `ukai-gateway` | bin       | Kubernetes の namespace に 1 つ。`gateway.toml` のエージェントを `/agents/<id>/acp` で出し、ワークスペースごとの Pod を用意して中の relay に中継する。                                                                                                                                                                                                                                                                               |
+| `ukai-store`   | bin       | ナレッジのノートと、どのセッションがどのレポートを出したか（後述「セッションのレポート」）を SurrealDB に持ち、gateway にだけ gRPC（`ukai.knowledge.v1.KnowledgeStore`・`ukai.reports.v1.ReportStore`）で答える。                                                                                                                                                                                                                    |
+| `ukai-proto`   | lib       | 部品の間の gRPC の `.proto` と、そこから生成した message・client・server だけ。`protox` でコンパイルするのでビルドに `protoc` は要らない。ukai の型との変換は型の側（`ukai_domain::knowledge::wire` など）に置く。                                                                                                                                                                                                                   |
 
 UI 依存を `ukai-app` に閉じ込めるのは、ロジックを headless にテストするため（Dioxus のコンポーネントテストは重い）。
+
+依存は `ukai-proto` / `ukai-config` → `ukai-domain` → `ukai-acp` → `ukai-core` → `ukai-app` の一方向。
+`ukai-store` は `ukai-domain` と `ukai-proto` だけ、`ukai-gateway` と `ukai-relay` はそれに `ukai-acp` を足したものに
+依存し、`ukai-core`（アプリの状態）には依存しない。部品をまたいで使う型や規則は `ukai-domain` に、
+接続を伴うものは `ukai-acp` に、pane の見せ方は `ukai-core` に置く。
 
 ## ACP 接続層 (`ukai-acp`)
 
@@ -284,7 +290,7 @@ gateway のクライアント（アプリと relay）は gRPC-Web で話す。gR
   後述「削除」）。`GET /reports` が
   checkout の `ukai.toml` の `[reports]` に合うファイルを新しい順に（更新時刻付きで）返し、
   `GET /reports/files/<プロジェクト相対パス>` が 1 ファイルを `ETag` 付きで返す。配信範囲は
-  `ukai_core::report::ReportTree` が `reports.dirs` の中だけに限る（`..`・エンコードされた `..`・
+  `ukai_domain::report::ReportTree` が `reports.dirs` の中だけに限る（`..`・エンコードされた `..`・
   外に出るシンボリックリンクは拒否）。設定はリクエストごとに読むので、Pod の中で `ukai.toml` を
   直せばそのまま効く。`GET /reports/tree` はアセットも含めたツリーの全ファイルを `ETag` 付きで返す
   （gateway がコピーを取るため。後述「レポートのコピー」）。`/health` 以外はトークンが必要。
@@ -378,9 +384,9 @@ gateway は、エージェントごとに cron で **コマンド**か **prompt*
 イメージの pull を毎回待つうえ、prompt の結果のセッションを後から開けない）。
 
 - API は gRPC の `ukai.gateway.v1.Schedules`（`List`・`Create`・`Get`・`Update`・`Delete`、`Runs`（新しい順）、
-  `Run` と `Stop`）。トークンは `/acp` と同じ。型は `ukai_acp::schedules`（クライアント `SchedulesEndpoint` と、
-  wire との変換 `wire` も）、判定は `ukai_core::schedule`（純粋）で、両端が同じものを使う。
-- 中身: 名前、cron（5 フィールドか `@daily` などの別名。解析と次回時刻は `ukai_core::schedule::Cron` が `time` で行う）、作った人の UTC オフセット（保存時のもの。
+  `Run` と `Stop`）。トークンは `/acp` と同じ。型と wire との変換 `wire`、判定は `ukai_domain::schedule`（純粋）で、両端が同じものを使う
+  （クライアント `SchedulesEndpoint` は `ukai_acp::schedules`）。
+- 中身: 名前、cron（5 フィールドか `@daily` などの別名。解析と次回時刻は `ukai_domain::schedule::Cron` が `time` で行う）、作った人の UTC オフセット（保存時のもの。
   夏時間には追従しない）、タスク（`command`: エージェントのコンテナで checkout から `sh -c`、`prompt`: 専用の
   セッションで 1 ターン）、有効かどうか。問題（名前なし・cron 不正・空のコマンド / prompt・オフセット範囲外）は
   全部集めて拒否（`ScheduleChange` の `refused`）で返す。アプリも保存前に同じ判定を出す。
@@ -413,11 +419,11 @@ gateway は、エージェントごとに cron で **コマンド**か **prompt*
   もの（秘密鍵、GitHub / AWS / Google / Slack / Anthropic / OpenAI のトークン、JWT）は拒否する。説明は
   後続の全セッションの instructions に入り、本文も読まれるので、レビューで見えない指示（rules file
   backdoor）と漏れた資格情報がそこに残らないように。問題は全部集めて 422 で返し、アプリも保存前に同じ
-  判定を出す（`ukai_core::knowledge`）。型は `ukai_acp::knowledge`（クライアント `KnowledgeEndpoint` も）。
+  判定を出す（`ukai_domain::knowledge`。型も同じ場所）。クライアント `KnowledgeEndpoint` は `ukai_acp::knowledge`。
 - スコープはプロジェクト。`gateway.toml` の `[agents.<id>] knowledge = "plekti"` で名付け（小文字・数字と
-  `-` `_` `.` `/`、`ukai_core::knowledge::valid_scope`）、同じ名前のエージェントはリポジトリが違っても
+  `-` `_` `.` `/`、`ukai_domain::knowledge::valid_scope`）、同じ名前のエージェントはリポジトリが違っても
   同じノートを見る。複数のリポジトリにまたがるプロジェクトのため。省略したエージェントのスコープは
-  リポジトリで、`workspace.git` を `ukai_core::knowledge::repository_key` で正規化したもの
+  リポジトリで、`workspace.git` を `ukai_domain::knowledge::repository_key` で正規化したもの
   （`https://github.com/o/r.git` も `git@github.com:o/r` も `github.com/o/r`）。1 つのエージェントが
   見るスコープは 1 つで、リポジトリ単位とプロジェクト単位を重ねはしない（リポジトリ固有のことは説明に
   書かせる）。宣言を `gateway.toml` に置くのは、Pod から変えられず、エージェントが別のプロジェクトの
@@ -554,7 +560,7 @@ workspace = { git = "https://github.com/o/r" }
     付いているクライアントには `user_message_chunk` と `_ukai/turn_state`（`running`、終われば `idle`）が届く
     ので、pane は自分が送ったターンのように追える。
   - 秘書が送った prompt は、先頭に「`<秘書の id>` からで、ユーザーからではない」と 1 行付ける
-    （`ukai_acp::secretary::marked`）。受け手のエージェントにも、記録を読むユーザーにも分かるように。
+    （`ukai_domain::secretary::marked`）。受け手のエージェントにも、記録を読むユーザーにも分かるように。
     アプリはこの行を `unmarked` で読み取って描き分ける（`_meta` にしないのは、relay の記録と replay が本文
     しか持たず、行ならエージェントにも見えるため）。prompt は 64 KiB まで。
   - **パーミッション要求には答えさせない**: 秘書に答えさせると、秘書の 1 回の誤りや後述の注入が
@@ -611,7 +617,7 @@ workspace = { git = "https://github.com/o/r" }
 時刻を使うので、クライアントまでのネットワークは含まず、クライアントのいないターン（スケジュール、秘書）も
 測れる。ローカルの stdio エージェントは対象外。
 
-- 1 ターンの記録（`ukai_acp::metrics::TurnRecord`、`ukai.metrics.v1.Turn`）: セッション、エージェント
+- 1 ターンの記録（`ukai_domain::metrics::TurnRecord`、`ukai.metrics.v1.Turn`）: セッション、エージェント
   （gateway が Pod の Job から入れる）、モデルと推論レベル（ターン終了時の設定）、開始時刻、終わり方
   （stop reason か `failed` / `closed` / `superseded`）、所要時間、最初の出力までの時間、思考と返答の
   ストリーミング時間、パーミッション待ち、ツール呼び出しごとの種類・タイトル・結果・所要時間
@@ -634,7 +640,7 @@ workspace = { git = "https://github.com/o/r" }
   時間を抜き出し、store がそれを全体・エージェント別・モデル別にまとめ、中央値と p90（最も近い順位）を取る。
   `math::percentile` は `GROUP BY` の中では値を返さないので、パーセンタイルは store の Rust で取る。
   ほかに、最長のツール呼び出しが長い順のターンから遅い呼び出し 10 件と、新しいターン（既定 50、最大 200）を
-  そのまま返す。応答は `ukai_acp::metrics::TurnsSummary`（`ukai.metrics.v1.SummarizeResponse`）。
+  そのまま返す。応答は `ukai_domain::metrics::TurnsSummary`（`ukai.metrics.v1.SummarizeResponse`）。
 - クライアントは gateway の `Metrics.Summarize`（gateway のトークン、エージェント + ワークスペースか
   `every_workspace`。Pod は起動しない）で読む。`Metrics.List` は生のターンが要るときのために残す。
   アプリではサイドバーのワークスペース詳細の「Metrics」（gateway エージェントのみ）からメトリクス pane
@@ -845,7 +851,7 @@ herdr（JSON 1 ファイル）と orca（SQLite のドキュメントストア +
 ### 開き方
 
 1. **サイドバー** … 手元のワークスペースの Reports に、`reports.dirs` 配下で `reports.globs` に合うファイルを新しい順に一覧
-   （`ukai_core::report::list`。隠しディレクトリは除外、最大 500 件）。表示中は 2 秒ごとに再走査する。
+   （`ukai_domain::report::list`。隠しディレクトリは除外、最大 500 件）。表示中は 2 秒ごとに再走査する。
    クリックでフォーカス中の pane が空ならそこに、そうでなければ右に分割して開く（エージェントと同じ）。
    gateway のワークスペースの Reports には、そのワークスペースの一覧を出す（後述）。
 2. **エージェント pane** … `fs/write_text_file` で HTML / 画像が書かれたら、その行に「Open」ボタンを出す
@@ -921,7 +927,7 @@ gateway のエージェントは Pod の中に書くので、手元を走査し�
 - **書くのは Pod、決めるのは gateway。** MCP サーバーは relay のトークンで `ukai.gateway.v1.WorkspaceReports.Publish`
   を呼び、gateway はトークンから Pod を探してワークスペースを決める（ナレッジの `WorkspaceKnowledge` と同じ。
   Pod の申告は信じない）。MCP サーバーはそれがユーザーの開けるレポート（`ReportTree` の一覧にあるもの）かを
-  確かめてから送り、形（相対パス、`..` なし、題は 1 行 200 文字まで）の検査は `ukai_core::publication` が
+  確かめてから送り、形（相対パス、`..` なし、題は 1 行 200 文字まで）の検査は `ukai_domain::publication` が
   relay と `ukai-store` で共有する。
 - **読むのはこれまでの一覧のまま。** gateway は `/agents/<id>/reports` の一覧（relay からでも、コピーからでも）の
   各レポートに、出したセッション（新しい順、題と時刻付き）を `published` として足して返す。`ukai-store` に
@@ -971,7 +977,7 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
   - 子 WebView はネイティブのビューなので DOM より手前に出る。pane に重なるポップアップは作らないこと。
     子 WebView にフォーカスがある間はアプリのショートカットが効かない。
 - 子 WebView は `ukai-report://localhost/…`（Windows では `http://ukai-report.localhost/…`）だけを読み、
-  `ukai_core::report::ReportFile::serve`（手元）か gateway からの fetch（Pod の中）が答える。
+  `ukai_domain::report::ReportFile::serve`（手元）か gateway からの fetch（Pod の中）が答える。
   - 配信範囲はレポートの**ベース**: レポートを含む `reports.dirs` のディレクトリ、なければレポートのディレクトリ。
     `../img/plot.png` のような相対参照はベース内なら通り、`..`・エンコードされた `..`・ベース外へのシンボリック
     リンクは拒否（`fs/*` と同じく正規化後のパスで判定）。
@@ -1111,8 +1117,8 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
     入力欄に溜まったコメントはそのまま残る。
   - **エージェントのレビュー（gateway のエージェント）。** relay の MCP サーバーの `review_diff` で、エージェントは
     変更全体の要約と、差分の行（ファイルの今の行番号。範囲は `end_line`、省けばファイル全体）への注釈
-    （Markdown、優先度 `p0`〜`p3`、タグ）を書く。型は `ukai_acp::review`、何を書けるか・置き換え方・スレッド・
-    差分のどこに出すかは `ukai_core::annotation`（relay とアプリで共有）。
+    （Markdown、優先度 `p0`〜`p3`、タグ）を書く。型は `ukai_domain::review`、何を書けるか・置き換え方・スレッド
+    は `ukai_domain::annotation`（relay とアプリで共有）、差分のどこに出すかは `ukai_core::annotation`。
     - MCP の `instructions` で、ファイルを変えたターンの終わりに要約と注釈（危ないところ、ユーザーが知るべき・
       決めるべきこと、未解決の問い、テストしていないこと）を書くよう頼む。差分を見ればわかることは書かせない。
     - 書き直すと前の注釈は置き換わるが、ユーザーが返信したもの（スレッドのあるもの）は解決されるまで残る。id
@@ -1328,7 +1334,7 @@ browser pane ──▶ 127.0.0.1:<port>（ukai_acp::ports::Tunnel）
 - エージェントは Pod のポートが見えないことも、ukai が開けることも知らない。そこで relay の MCP サーバーの
   `instructions` に伝え、`open_preview(port, path, title)` ツールを出す。記録は relay の一時ディレクトリの
   JSON Lines ファイル（relay の起動時に空にする）で、`/ports` が最新 20 件を返す。`path` はオリジンに足すだけの
-  パスに限る（`ukai_acp::ports::preview_path`）。
+  パスに限る（`ukai_domain::ports::preview_path`）。
 - アプリ（`ukai-app/src/ports.rs`）は、レポートと同じワークスペースの一覧を 3 秒ごとに読み、サイドバーの
   そのワークスペースの「Ports」に出す（クリックで browser pane）。pane のあるワークスペースで前回より新しいプレビューは、そのポートの
   browser pane があればそこで、なければエージェントの pane の右に開く。フォーカスは動かさない。初めて読んだ
@@ -1366,7 +1372,7 @@ ukai が ayaito について知っているのは、run のフォルダの中身
   置く。store は作業ツリーの外（git common dir の `ayaito-runs`。git の外では `$XDG_STATE_HOME/ayaito/runs`）で、
   `ukai_acp::flows::Store` が同じ決め方で探す（0.2 以前の `.runs` にある run も見つける）。だから **誰が始めた run も
   出る**: エージェントが MCP で始めたものも、ターミナルで `npx ayaito run` したものも。
-- **意味づけは `ukai_core::flow`。** グラフとイベントを読み（`Graph` / `parse_events`）、ノードごとの状態に畳み
+- **意味づけは `ukai_domain::flow`（配置は `ukai_core::flow`）。** グラフとイベントを読み（`Graph` / `parse_events`）、ノードごとの状態に畳み
   （`view`。ayaito の Claude Code 用 mod と同じ規則: 名前で突き合わせ、取られなかった branch は skipped、
   イベントのないグループはメンバーの状態から決める）、配置を決める（`draw`）。どちらのファイルも別のプログラムの
   もので版ごとに変わるので、分からないものは拒否せず読み飛ばす（未知の kind は fn として描き、未知の type の
@@ -1388,7 +1394,7 @@ ukai が ayaito について知っているのは、run のフォルダの中身
   プロセスグループを分け、出力は `run.log`、pid は `run.pid` に残す。MCP サーバー（エージェントの子）や
   セッションが終わっても run は続く。同じ `run_id` を渡すと、保存済みの（または新しい）フローでチェックポイントから
   再開する。動いている run は二重に始めない。
-- `read_flow { run_id }` … 状態と、ノードごとの進み具合（`ukai_core::flow::outline`）、終わっていれば結果。
+- `read_flow { run_id }` … 状態と、ノードごとの進み具合（`ukai_domain::flow::outline`）、終わっていれば結果。
 - `steer_flow { run_id, node, message }` / `stop_flow { run_id, node }` … 上の CLI 経由の指示。
 - フローはエージェントが書いたコードで、エージェントの権限で動く（エージェントがシェルで実行できることと同じ）。
   フローの中のエージェント（`claudeRuntime` など）の資格情報は、Pod のエージェント自身のものを使う。
@@ -1420,7 +1426,7 @@ run は始めたターンより長く続き、MCP サーバーからターンは
 - relay は `/acp` の隣に `GET /flows`（run の一覧。最後に書いた順、100 件まで）、`GET /flows/<run>?after=<バイト>`
   （グラフと、`events.jsonl` の `after` 以降の **行単位の**続き、次の位置、状態、結果）、`POST /flows/<run>`
   （指示。`Order { node, message }`）を出す（`ukai-relay/src/flows.rs`）。run id はフォルダ名になれる文字だけ
-  （`ukai_acp::flows::run_id`）。リクエストの誤り（run がない、ノードが動いていない）は 422 と理由。
+  （`ukai_domain::flow::run_id`）。リクエストの誤り（run がない、ノードが動いていない）は 422 と理由。
 - gateway は `ukai.gateway.v1.Flows`（`List` / `Read` / `Order`）で中継する。ワークスペースの名指しとトークン、
   Pod を起こさないこと（FAILED_PRECONDITION）は `Ports.List` と同じで、relay の 422 は ABORTED にして理由を
   そのまま返す。グラフとイベントは JSON の文字列のまま運ぶ（ayaito のスキーマを proto に写さない）。

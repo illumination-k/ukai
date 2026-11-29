@@ -57,19 +57,6 @@ impl Checkout {
     }
 }
 
-#[rstest]
-#[case("weekly-1a2b", true)]
-#[case("a.b_c", true)]
-#[case("", false)]
-#[case(".hidden", false)]
-#[case("-x", false)]
-#[case("a/b", false)]
-#[case("a b", false)]
-#[case("..", false)]
-fn a_run_id_names_a_folder(#[case] text: &str, #[case] valid: bool) {
-    assert_eq!(run_id(text).is_some(), valid);
-}
-
 #[test]
 fn runs_are_listed_newest_first_with_their_state() {
     let checkout = Checkout::new();
@@ -264,30 +251,6 @@ fn a_run_that_is_not_there_is_refused(#[case] run: &str, #[case] why: &str) {
         matches!(&error, FlowError::Refused(text) if text.contains(why)),
         "{error}"
     );
-}
-
-#[rstest]
-#[case::steer(Some("fix"), Some("go on"), None)]
-#[case::stop_agent(Some("fix#2"), None, None)]
-#[case::stop_run(None, None, None)]
-#[case::message_for_nobody(None, Some("hi"), Some("a message needs the node"))]
-#[case::empty_message(Some("fix"), Some("  "), Some("the message is empty"))]
-#[case::empty_node(Some(" "), None, Some("not a name"))]
-#[case::node_of_lines(Some("a\nb"), None, Some("not a name"))]
-fn an_order_is_checked(
-    #[case] node: Option<&str>,
-    #[case] message: Option<&str>,
-    #[case] problem: Option<&str>,
-) {
-    let order = Order {
-        node: node.map(str::to_owned),
-        message: message.map(str::to_owned),
-    };
-    match (order.problem(), problem) {
-        (None, None) => {}
-        (Some(found), Some(expected)) => assert!(found.contains(expected), "{found}"),
-        (found, expected) => panic!("{found:?} is not {expected:?}"),
-    }
 }
 
 #[tokio::test]
@@ -533,31 +496,4 @@ async fn the_store_is_in_the_git_common_dir() {
         Some(true)
     );
     let _ = expected;
-}
-
-#[rstest]
-#[case(RunState::Running)]
-#[case(RunState::Done)]
-#[case(RunState::Stopped)]
-#[case(RunState::Failed)]
-fn the_wire_keeps_a_run(#[case] state: RunState) {
-    let chunk = RunChunk {
-        graph: GRAPH.to_owned(),
-        events: "{}\n".to_owned(),
-        next: 3,
-        state,
-        result: Some("{}".to_owned()),
-    };
-    assert_eq!(RunChunk::from(gw::FlowRun::from(chunk.clone())), chunk);
-    let listing = FlowListing {
-        runs: vec![RunSummary {
-            id: "a".to_owned(),
-            state,
-            at: 7,
-        }],
-    };
-    assert_eq!(
-        FlowListing::from(gw::FlowListing::from(listing.clone())),
-        listing
-    );
 }

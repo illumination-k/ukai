@@ -5,7 +5,7 @@
 //! user typed, and telling which previews an agent asked for since the app
 //! last looked.
 
-use ukai_acp::ports::{Preview, preview_path};
+use ukai_domain::ports::{Preview, preview_path};
 
 /// The port and path the user means by `input`: `5173`, `:5173/docs`,
 /// `localhost:5173`, or `http://127.0.0.1:5173/docs?q=1`. Only this

@@ -87,7 +87,7 @@ impl KubernetesAgent {
     pub fn knowledge_scope(&self) -> String {
         self.knowledge
             .clone()
-            .unwrap_or_else(|| ukai_core::knowledge::repository_key(&self.workspace.git))
+            .unwrap_or_else(|| ukai_domain::knowledge::repository_key(&self.workspace.git))
     }
 }
 
@@ -295,7 +295,7 @@ fn validate(context: &str, agent: &KubernetesAgent, problems: &mut Vec<Problem>)
         }
     }
     if let Some(scope) = &agent.knowledge
-        && !ukai_core::knowledge::valid_scope(scope)
+        && !ukai_domain::knowledge::valid_scope(scope)
     {
         problems.push(Problem::InvalidKnowledgeScope {
             context: format!("{context}.knowledge"),

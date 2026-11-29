@@ -6,7 +6,7 @@
 //! the relay keeps it next to the checkout and sends it with the diff
 //! ([`crate::checkout::CheckoutDiff`]), and the user's replies and resolves
 //! come back through [`REVIEW_PATH`] (`ukai.gateway.v1.Files.Annotate`).
-//! What may be written is `ukai_core::review`'s to say.
+//! What may be written is [`crate::annotation`]'s to say.
 
 use crate::mirror::mirror;
 use serde::{Deserialize, Serialize};

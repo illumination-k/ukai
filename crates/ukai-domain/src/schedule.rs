@@ -2,7 +2,8 @@
 //! with one, and the recent runs it keeps. Pure, so the gateway that fires
 //! them and the app that edits them agree, and so it is tested here.
 //!
-//! The types are [`ukai_acp::schedules`]'s, since they cross the wire.
+//! How the types go over the wire is [`wire`]'s; reaching a gateway's
+//! schedules is `ukai_acp::schedules`'s.
 //! Times are Unix seconds in storage; cron patterns ([`Cron`]) are read at
 //! the offset from UTC the schedule's author saved them with.
 
@@ -10,7 +11,7 @@ use std::collections::BTreeMap;
 
 pub use cron::Cron;
 use time::{OffsetDateTime, UtcOffset};
-pub use ukai_acp::schedules::{Outcome, Run, Schedule, ScheduleInfo, ScheduleSpec, Task, Trigger};
+pub use types::{Outcome, Run, Schedule, ScheduleInfo, ScheduleSpec, Task, Trigger};
 
 /// Runs kept per schedule; older ones are dropped.
 pub const RUNS_KEPT: usize = 20;
@@ -258,3 +259,5 @@ impl Schedules {
 mod cron;
 #[cfg(test)]
 mod tests;
+mod types;
+pub mod wire;

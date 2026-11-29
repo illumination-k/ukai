@@ -16,11 +16,11 @@ use kube::api::{
 use kube::config::InferConfigError;
 use kube::{Client, Config};
 
-use ukai_acp::checkout::{DIFF_PATH, DiffBase, FILES_PATH, RUN_PATH, UPLOAD_PATH};
-use ukai_acp::flows::FLOWS_PATH;
-use ukai_acp::ports::{FORWARD_PATH, PORTS_PATH};
-use ukai_acp::review::REVIEW_PATH;
-use ukai_acp::terminal::{Size, TERMINAL_PATH};
+use ukai_domain::checkout::{DIFF_PATH, DiffBase, FILES_PATH, RUN_PATH, UPLOAD_PATH};
+use ukai_domain::flow::FLOWS_PATH;
+use ukai_domain::ports::{FORWARD_PATH, PORTS_PATH};
+use ukai_domain::review::REVIEW_PATH;
+use ukai_domain::terminal::{Size, TERMINAL_PATH};
 
 use crate::job::{
     AGENT_ANNOTATION, AGENT_CONTAINER, GIT_ANNOTATION, KNOWLEDGE_ANNOTATION, MANAGED_BY,
@@ -233,14 +233,17 @@ impl Cluster {
         Ok(found
             .iter()
             .find(|pod| {
-                relay_token(pod).is_some_and(|wanted| ukai_core::secret::same_secret(wanted, token))
+                relay_token(pod)
+                    .is_some_and(|wanted| ukai_domain::secret::same_secret(wanted, token))
             })
             .and_then(|pod| {
                 let annotations = pod.metadata.annotations.as_ref()?;
                 // A pod from before scopes were annotated has its repository.
                 let scope = match annotations.get(KNOWLEDGE_ANNOTATION) {
                     Some(scope) => scope.clone(),
-                    None => ukai_core::knowledge::repository_key(annotations.get(GIT_ANNOTATION)?),
+                    None => {
+                        ukai_domain::knowledge::repository_key(annotations.get(GIT_ANNOTATION)?)
+                    }
                 };
                 Some(PodIdentity {
                     scope,
@@ -484,7 +487,7 @@ impl RelayEndpoint {
         format!(
             "http://{}{}{suffix}",
             self.address,
-            ukai_acp::secretary::SESSIONS_PATH
+            ukai_domain::secretary::SESSIONS_PATH
         )
     }
 
@@ -777,7 +780,7 @@ mod tests {
             "ws://10.0.0.7:7070/forward/5173"
         );
         assert_eq!(
-            endpoint.terminal_url(ukai_acp::terminal::Size { cols: 90, rows: 20 }),
+            endpoint.terminal_url(ukai_domain::terminal::Size { cols: 90, rows: 20 }),
             "ws://10.0.0.7:7070/terminal?cols=90&rows=20"
         );
         assert_eq!(

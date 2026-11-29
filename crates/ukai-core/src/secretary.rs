@@ -2,7 +2,7 @@
 //! `docs/design.md`): every session of the gateway's running workspaces,
 //! those waiting on the user first, and what its sidebar row counts.
 
-use ukai_acp::secretary::{RunningWorkspace, SessionSummary};
+use ukai_domain::secretary::{RunningWorkspace, SessionSummary};
 
 /// Where a session stands, in the order the overview shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -53,7 +53,8 @@ impl Item {
             .as_deref()
             .or(session.last_prompt.as_deref())
             .map(|text| {
-                let text = ukai_acp::secretary::unmarked(text).map_or(text, |(_, prompt)| prompt);
+                let text =
+                    ukai_domain::secretary::unmarked(text).map_or(text, |(_, prompt)| prompt);
                 text.lines()
                     .map(str::trim)
                     .find(|line| !line.is_empty())

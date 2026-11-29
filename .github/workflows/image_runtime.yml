@@ -9,7 +9,7 @@ on:
     paths:
       - "crates/ukai-acp/**"
       - "crates/ukai-config/**"
-      - "crates/ukai-core/**"
+      - "crates/ukai-domain/**"
       - "crates/ukai-gateway/**"
       - "crates/ukai-store/**"
       - "crates/ukai-proto/**"

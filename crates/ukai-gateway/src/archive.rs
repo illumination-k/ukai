@@ -31,7 +31,7 @@ use object_store::aws::{AmazonS3Builder, AmazonS3ConfigKey, AwsAuthorizer, AwsCr
 use object_store::path::Path;
 use object_store::{Attribute, Attributes, ObjectStore, ObjectStoreExt, PutOptions, PutPayload};
 use serde::{Deserialize, Serialize};
-use ukai_acp::reports::{Entry, FILES_PATH, Listing, TREE_PATH, Tree};
+use ukai_domain::report::{Entry, FILES_PATH, Listing, TREE_PATH, Tree};
 
 use crate::cluster::{Cluster, RelayEndpoint};
 
@@ -267,7 +267,7 @@ impl Archive {
     /// web view asks for it with: the file, and its entry in the manifest,
     /// so the listing stops offering it. `false` when the copy holds no such
     /// report — nothing a pane could show is not a report, as for the relay
-    /// (`ukai_core::report::ReportTree::remove`).
+    /// (`ukai_domain::report::ReportTree::remove`).
     pub async fn remove(&self, workspace: &str, url_path: &str) -> Result<bool, BoxError> {
         let Some(path) = requested_path(url_path) else {
             return Ok(false);
@@ -275,7 +275,7 @@ impl Archive {
         let Some(key) = file_key(workspace, &path) else {
             return Ok(false);
         };
-        if ukai_core::report::ReportKind::of(std::path::Path::new(&path)).is_none() {
+        if ukai_domain::report::ReportKind::of(std::path::Path::new(&path)).is_none() {
             return Ok(false);
         }
         // Held across the writes, so two deletions do not each write a
@@ -379,7 +379,7 @@ impl Source for RelaySource<'_> {
     }
 
     async fn file(&self, path: &str) -> Result<Option<Fetched>, BoxError> {
-        let url_path = ukai_core::report::url_path(std::path::Path::new(path));
+        let url_path = ukai_domain::report::url_path(std::path::Path::new(path));
         let response = self.get(&format!("{FILES_PATH}{url_path}")).await?;
         let too_large = response
             .content_length()
@@ -498,7 +498,7 @@ mod tests {
 
     use object_store::memory::InMemory;
     use rstest::rstest;
-    use ukai_acp::reports::TreeEntry;
+    use ukai_domain::report::TreeEntry;
 
     use super::*;
 

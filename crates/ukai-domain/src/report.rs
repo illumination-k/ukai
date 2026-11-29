@@ -18,6 +18,10 @@ use std::time::SystemTime;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use ukai_config::Reports;
 
+mod types;
+
+pub use types::{Entry, FILES_PATH, Listing, REPORTS_PATH, TREE_PATH, Tree, TreeEntry};
+
 /// How many files [`list`] returns at most, so a huge tree cannot stall the UI.
 pub const MAX_LISTED: usize = 500;
 

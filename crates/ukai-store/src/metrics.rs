@@ -24,7 +24,7 @@ use surrealdb::Surreal;
 use surrealdb::engine::any::Any;
 use tokio::sync::OnceCell;
 use tonic::{Request, Response, Status};
-use ukai_acp::metrics::{
+use ukai_domain::metrics::{
     Group, SlowCall, Split, Spread, Summary, TokenTotals, Tokens, ToolKind, ToolRecord, TurnRecord,
     TurnsSummary,
 };
@@ -498,7 +498,7 @@ mod tests {
     use pb::metrics_store_server::MetricsStore;
     use rstest::rstest;
     use tonic::Code;
-    use ukai_acp::metrics::Context;
+    use ukai_domain::metrics::Context;
 
     use super::*;
 

@@ -1,5 +1,5 @@
 //! How the metrics panes put what the gateway's store sums up of the turns
-//! ([`ukai_acp::metrics::TurnsSummary`]; see "ターンのメトリクス" in
+//! ([`ukai_domain::metrics::TurnsSummary`]; see "ターンのメトリクス" in
 //! `docs/design.md`) into words.
 
 /// A duration for display: `850ms`, `4.2s`, `3m 05s`, `1h 02m`.

@@ -4,9 +4,9 @@
 //! agent's tool calls and the diff pane of a whole checkout.
 
 use dioxus::prelude::*;
-use ukai_acp::review::{Annotation, Author};
 use ukai_core::keymap::{Action, Scope};
 use ukai_core::review::{DiffLine, Hunk, LineKind, ReviewComment};
+use ukai_domain::review::{Annotation, Author};
 
 use crate::icons::{Icon, Svg};
 use crate::markdown::Markdown;

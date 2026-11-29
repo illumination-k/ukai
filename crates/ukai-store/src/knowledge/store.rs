@@ -16,13 +16,15 @@
 //! person can reject an agent's revision instead of approving it, which
 //! writes the approved revision back, or deletes a note that has none.
 //!
-//! What is wrong with a note is `ukai_core::knowledge`'s business; this
+//! What is wrong with a note is `ukai_domain::knowledge`'s business; this
 //! module stores.
 
 use serde_json::{Value, json};
 use surrealdb::Surreal;
 use surrealdb::engine::any::Any;
-use ukai_core::knowledge::{Editor, Note, NoteSpec, NoteSummary, NoteWrite, Provenance, Revision};
+use ukai_domain::knowledge::{
+    Editor, Note, NoteSpec, NoteSummary, NoteWrite, Provenance, Revision,
+};
 
 pub use crate::db::StoreConfig;
 
@@ -265,10 +267,10 @@ impl Knowledge {
         workspace: Option<String>,
     ) -> Result<Note, KnowledgeError> {
         let spec = NoteSpec {
-            tags: ukai_core::knowledge::normalize_tags(write.spec.tags),
+            tags: ukai_domain::knowledge::normalize_tags(write.spec.tags),
             ..write.spec
         };
-        let problems = ukai_core::knowledge::problems(name, &spec);
+        let problems = ukai_domain::knowledge::problems(name, &spec);
         if !problems.is_empty() {
             return Err(KnowledgeError::Refused(
                 problems.iter().map(ToString::to_string).collect(),

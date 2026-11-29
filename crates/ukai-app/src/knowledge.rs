@@ -14,12 +14,12 @@ use std::time::Duration;
 use dioxus::prelude::*;
 use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_config::AgentSpec;
-use ukai_core::knowledge::{
-    self, Editor, Listing, Note, NoteSpec, NoteSummary, NoteWrite, Revision,
-};
 use ukai_core::review::{self, LineKind};
 use ukai_core::sidebar::{Fold, Node};
 use ukai_core::{PaneContent, PaneId, ProjectId};
+use ukai_domain::knowledge::{
+    self, Editor, Listing, Note, NoteSpec, NoteSummary, NoteWrite, Revision,
+};
 
 use crate::follow::{self, Endpoints, Workspace, list_gateway_agents, poll};
 use crate::icons::{Icon, Svg};

@@ -10147,6 +10147,7 @@ dependencies = [
  "tower",
  "tracing",
  "ukai-config",
+ "ukai-domain",
  "ukai-proto",
 ]
 
@@ -10170,6 +10171,7 @@ dependencies = [
  "ukai-acp",
  "ukai-config",
  "ukai-core",
+ "ukai-domain",
  "ukai-voice",
  "uuid",
  "webbrowser",
@@ -10191,11 +10193,9 @@ dependencies = [
 name = "ukai-core"
 version = "0.0.0"
 dependencies = [
- "globset",
  "percent-encoding",
  "proptest",
  "pulldown-cmark",
- "regex",
  "rstest",
  "serde",
  "serde_json",
@@ -10206,6 +10206,24 @@ dependencies = [
  "tokio",
  "ukai-acp",
  "ukai-config",
+ "ukai-domain",
+]
+
+[[package]]
+name = "ukai-domain"
+version = "0.0.0"
+dependencies = [
+ "globset",
+ "percent-encoding",
+ "regex",
+ "rstest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "ukai-config",
+ "ukai-proto",
 ]
 
 [[package]]
@@ -10235,7 +10253,7 @@ dependencies = [
  "tracing-subscriber",
  "ukai-acp",
  "ukai-config",
- "ukai-core",
+ "ukai-domain",
  "ukai-proto",
 ]
 
@@ -10271,7 +10289,7 @@ dependencies = [
  "tracing-subscriber",
  "ukai-acp",
  "ukai-config",
- "ukai-core",
+ "ukai-domain",
  "ukai-proto",
 ]
 
@@ -10290,8 +10308,7 @@ dependencies = [
  "tonic-health",
  "tracing",
  "tracing-subscriber",
- "ukai-acp",
- "ukai-core",
+ "ukai-domain",
  "ukai-proto",
 ]
 

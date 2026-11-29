@@ -10,12 +10,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use ukai_acp::secretary::{OverviewEndpoint, RunningWorkspace};
+use ukai_acp::secretary::OverviewEndpoint;
 use ukai_acp::{PaneWorkspace, WorkspaceScope};
 use ukai_config::{AgentSpec, gateway_agent_id};
 use ukai_core::launch::GatewayListing;
 use ukai_core::secretary::{self, Item, Standing};
 use ukai_core::{Layout, PaneContent, PaneId, ProjectId};
+use ukai_domain::secretary::RunningWorkspace;
 
 use crate::agent_pane::{AgentView, agent_status, connect};
 use crate::alert::is_unread;

@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use tokio::sync::{mpsc, oneshot};
-use ukai_acp::secretary::{
+use ukai_domain::secretary::{
     Entry, PromptBody, SESSIONS_PATH, SessionSummary, Started, TRANSCRIPT_DEFAULT, TRANSCRIPT_MAX,
     TranscriptQuery,
 };

@@ -8,7 +8,8 @@ use std::path::PathBuf;
 
 use dioxus::prelude::*;
 use ukai_core::sidebar::Column;
-use ukai_core::{Direction, PaneContent, PaneId, ProjectId, ReportSource, keymap, palette, report};
+use ukai_core::{Direction, PaneContent, PaneId, ProjectId, ReportSource, keymap, palette};
+use ukai_domain::report;
 
 use crate::icons::{Icon, Svg};
 use crate::layout::{close_pane, launch_agent, launch_target, open_report, pane_label};

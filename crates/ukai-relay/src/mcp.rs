@@ -20,7 +20,7 @@
 //! annotations on lines of the diff with a priority and tags (what those
 //! mean is the checkout's `[review]` in `ukai.toml`), `reply_annotation`
 //! answers the user in an annotation's thread, and `read_review` reads it
-//! back (`crate::review`, `ukai_core::annotation`).
+//! back (`crate::review`, `ukai_domain::annotation`).
 //!
 //! With flows, the agent runs workflows of agents and code with ayaito
 //! ([`flows`]): `run_flow` starts one in the background, which the user
@@ -56,15 +56,14 @@ use std::pin::Pin;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use ukai_acp::knowledge::{
-    Editor, KnowledgeEndpoint, KnowledgeError, Note, NoteSpec, NoteSummary, NoteWrite,
-};
+use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_acp::reports::{PublishEndpoint, PublishError};
-use ukai_acp::review::{Author, Priority, Review};
 use ukai_config::Reports;
-use ukai_core::annotation;
-use ukai_core::knowledge::TAGS_MAX;
-use ukai_core::report::ReportTree;
+use ukai_domain::annotation;
+use ukai_domain::knowledge::TAGS_MAX;
+use ukai_domain::knowledge::{Editor, Note, NoteSpec, NoteSummary, NoteWrite};
+use ukai_domain::report::ReportTree;
+use ukai_domain::review::{Author, Priority, Review};
 
 /// The server's name in `mcpServers`; agents prefix its tools with it.
 pub const SERVER_NAME: &str = "ukai";
@@ -1087,7 +1086,7 @@ fn open_preview(previews: &Path, arguments: &Value) -> Result<String, String> {
         .filter(|port| *port > 0)
         .ok_or_else(|| "`port` must be a TCP port, 1 to 65535.".to_owned())?;
     let path = arguments.get("path").and_then(Value::as_str).unwrap_or("/");
-    let path = ukai_acp::ports::preview_path(path).ok_or_else(|| {
+    let path = ukai_domain::ports::preview_path(path).ok_or_else(|| {
         format!("`path` must be a path on the server, starting with `/`, not `{path}`.")
     })?;
     let title = arguments
@@ -1460,7 +1459,7 @@ async fn publish_report(
     let session = session_of(&publishing.sessions, key).ok_or_else(|| {
         "ukai cannot tell which session this is yet; try again in a moment.".to_owned()
     })?;
-    let problems = ukai_core::publication::problems(&session, &path, title);
+    let problems = ukai_domain::publication::problems(&session, &path, title);
     if !problems.is_empty() {
         return Err(problems
             .iter()

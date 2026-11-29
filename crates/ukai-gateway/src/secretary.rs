@@ -17,8 +17,8 @@ use std::time::Duration;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::StatusCode;
 use tonic::{Request, Response, Status};
-use ukai_acp::secretary::{Entry, PromptBody, SessionSummary, Started, marked, unmarked};
-use ukai_core::schedule::{ScheduleInfo, ScheduleSpec, Task};
+use ukai_domain::schedule::{ScheduleInfo, ScheduleSpec, Task};
+use ukai_domain::secretary::{Entry, PromptBody, SessionSummary, Started, marked, unmarked};
 use ukai_proto::gateway::v1 as gw;
 
 use crate::Gateway;
@@ -447,7 +447,7 @@ mod tests {
 
     fn info(spec: ScheduleSpec) -> ScheduleInfo {
         ScheduleInfo {
-            schedule: ukai_core::schedule::Schedule {
+            schedule: ukai_domain::schedule::Schedule {
                 id: "s1".into(),
                 agent: "claude".into(),
                 spec,

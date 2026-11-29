@@ -2,7 +2,7 @@
 //! (`ukai_acp::checkout`), shown in the transcript and sent to the agent
 //! with the next prompt, so it knows what the user saw.
 
-use ukai_acp::checkout::CommandOutput;
+use ukai_domain::checkout::CommandOutput;
 
 /// The command a draft runs: what follows a leading `!`.
 pub fn command(draft: &str) -> Option<&str> {

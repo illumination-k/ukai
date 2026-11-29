@@ -23,7 +23,8 @@ use axum::extract::{Query, State};
 use axum::response::Response;
 use axum::routing::get;
 use futures::{SinkExt, StreamExt};
-use ukai_acp::terminal::{self, Control, Size, TERMINAL_PATH, TerminalEvent, TerminalPlace};
+use ukai_acp::terminal::{self, TerminalEvent, TerminalPlace};
+use ukai_domain::terminal::{Control, Size, TERMINAL_PATH};
 
 /// The terminals open in the relay's checkout.
 #[derive(Debug, Clone, Default)]

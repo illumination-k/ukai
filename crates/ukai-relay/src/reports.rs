@@ -31,8 +31,8 @@ use axum::extract::State;
 use axum::http::{StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use ukai_acp::reports::{Entry, FILES_PATH, Listing, REPORTS_PATH, TREE_PATH, Tree, TreeEntry};
-use ukai_core::report::ReportTree;
+use ukai_domain::report::ReportTree;
+use ukai_domain::report::{Entry, FILES_PATH, Listing, REPORTS_PATH, TREE_PATH, Tree, TreeEntry};
 
 /// The relay's working directory: the checkout the agent works in.
 #[derive(Debug, Clone)]
