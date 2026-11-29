@@ -13,7 +13,7 @@ use ukai_domain::report;
 
 use crate::icons::{Icon, Svg};
 use crate::layout::{close_pane, launch_agent, launch_target, open_report, pane_label};
-use crate::projects::{AppSignals, Paths, pick_and_add_project, project_context};
+use crate::projects::{AppSignals, Paths, is_gateway_agent, pick_and_add_project, project_context};
 use crate::remote_reports::Listing;
 use crate::shortcuts::{Shortcuts, use_ime};
 use crate::text_field::use_text_field;
@@ -30,6 +30,7 @@ enum Action {
     NewTab,
     Split(Direction),
     ClosePane,
+    StopWorkspace,
     OpenProject,
     ToggleColumn(Column),
 }
@@ -160,6 +161,15 @@ fn items(app: AppSignals, shortcuts: &Shortcuts) -> Vec<Item> {
         ),
         command("Open project…", Action::OpenProject, None),
     ]);
+    if let Some(PaneContent::Agent { project, agent, .. }) = layout.content(layout.focused())
+        && is_gateway_agent(&configs, project, agent)
+    {
+        items.push(command(
+            "Stop this workspace's pod…",
+            Action::StopWorkspace,
+            None,
+        ));
+    }
     items
 }
 
@@ -182,6 +192,7 @@ fn perform(app: AppSignals, paths: &Paths, action: Action) {
             layout.write().split(focused, direction);
         }
         Action::ClosePane => close_pane(app, focused),
+        Action::StopWorkspace => crate::agent_pane::stop_workspace(app, focused),
         Action::OpenProject => pick_and_add_project(paths.clone(), app),
         Action::ToggleColumn(column) => {
             let mut hidden = app.sidebar_hidden;

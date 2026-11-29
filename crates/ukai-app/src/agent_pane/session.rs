@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use ukai_acp::{
     Checkout, FsRoot, PaneWorkspace, PermissionId, RestartEndpoint, SessionEvent, SessionEvents,
@@ -9,7 +10,7 @@ use ukai_acp::{
 };
 use ukai_core::config::ApplyDefaults;
 use ukai_core::permission::{self, Answer, Asked};
-use ukai_core::{Alert, PaneContent, PaneId, ProjectId, Status, Transcript};
+use ukai_core::{Alert, Entry, PaneContent, PaneId, ProjectId, Status, Transcript};
 
 use super::{AgentSession, Composer, Lease, Sessions, branch};
 use crate::alert;
@@ -256,24 +257,7 @@ fn start_session(
 /// start a new session on it: a gateway agent's workspace pod is replaced,
 /// and a local agent's process is started again.
 pub(super) fn restart_to_update(app: AppSignals, pane: PaneId, latest: String) {
-    let Some(PaneContent::Agent {
-        project,
-        agent,
-        workspace,
-        ..
-    }) = app.layout.peek().content(pane).cloned()
-    else {
-        return;
-    };
-    let endpoint =
-        project_context(&app.projects.peek(), &app.configs.peek(), &project).and_then(|context| {
-            let spec = context
-                .config
-                .agent(&agent)
-                .ok_or_else(|| format!("agent `{agent}` is not declared for this project"))?;
-            RestartEndpoint::resolve(&spec, ukai_acp::system_lookup, workspace.as_ref())
-                .map_err(|e| e.to_string())
-        });
+    let endpoint = restart_endpoint(app, pane);
     let lease = app.sessions.peek().get(&pane).map(|s| s.lease.clone());
     let transcript = lease.as_ref().map(Lease::transcript);
     let report = move |event: SessionEvent| {
@@ -306,13 +290,176 @@ pub(super) fn restart_to_update(app: AppSignals, pane: PaneId, latest: String) {
             match lease {
                 Some(lease) => lease.spawn(restart),
                 None => {
-                    dioxus::core::spawn_forever(restart);
+                    spawn_forever(restart);
                 }
             }
         }
         Err(error) => report(SessionEvent::Closed {
             error: Some(format!("could not restart the agent: {error}")),
         }),
+    }
+}
+
+/// Where `pane`'s agent is restarted: `None` for an agent that is no
+/// gateway's, which has no pod to stop.
+fn restart_endpoint(app: AppSignals, pane: PaneId) -> Result<Option<RestartEndpoint>, String> {
+    let Some(PaneContent::Agent {
+        project,
+        agent,
+        workspace,
+        ..
+    }) = app.layout.peek().content(pane).cloned()
+    else {
+        return Ok(None);
+    };
+    let context = project_context(&app.projects.peek(), &app.configs.peek(), &project)?;
+    let spec = context
+        .config
+        .agent(&agent)
+        .ok_or_else(|| format!("agent `{agent}` is not declared for this project"))?;
+    RestartEndpoint::resolve(&spec, ukai_acp::system_lookup, workspace.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+const STOP: &str = "Stop";
+
+/// Stop the pod `pane`'s gateway agent works in, once the user agrees:
+/// every session in that workspace ends, also those of other panes, and the
+/// next connection starts a new pod. Nothing for an agent that is no
+/// gateway's.
+///
+/// Asking is a native dialog, and so is failing when no transcript is there
+/// to say it: a pane that has not connected can stop its pod too.
+pub fn stop_workspace(app: AppSignals, pane: PaneId) {
+    let endpoint = match restart_endpoint(app, pane) {
+        Ok(Some(endpoint)) => Ok(endpoint),
+        Ok(None) => return,
+        Err(error) => Err(error),
+    };
+    spawn_forever(async move {
+        let endpoint = match endpoint {
+            Ok(endpoint) => endpoint,
+            Err(error) => return cannot_stop(error).await,
+        };
+        let others = in_workspace(app, pane)
+            .into_iter()
+            .filter(|other| *other != pane)
+            .count();
+        let confirmed = rfd::AsyncMessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title("Stop this workspace?")
+            .set_description(stop_question(others))
+            .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                STOP.to_owned(),
+                "Cancel".to_owned(),
+            ))
+            .show()
+            .await;
+        let confirmed = match confirmed {
+            rfd::MessageDialogResult::Ok | rfd::MessageDialogResult::Yes => true,
+            rfd::MessageDialogResult::Custom(button) => button == STOP,
+            rfd::MessageDialogResult::No | rfd::MessageDialogResult::Cancel => false,
+        };
+        if !confirmed {
+            return;
+        }
+        let left = leave_workspace(app, pane);
+        let error = endpoint
+            .restart()
+            .await
+            .err()
+            .map(|error| format!("could not stop the workspace: {error}"));
+        match error {
+            Some(error) if left.is_empty() => cannot_stop(error).await,
+            error => end_left(&left, error),
+        }
+    });
+}
+
+/// What stopping a workspace does, for the user to agree to; `others` is
+/// how many sessions of other panes run in it.
+pub(super) fn stop_question(others: usize) -> String {
+    let ends = match others {
+        0 => "the session in it ends".to_owned(),
+        1 => "the sessions in it end, another pane's too".to_owned(),
+        others => format!("the sessions in it end, those of {others} other panes too"),
+    };
+    format!(
+        "Its pod stops and {ends}. The working tree is kept as when the pod stops idle, and \
+         the next connection starts a new pod."
+    )
+}
+
+async fn cannot_stop(error: String) {
+    rfd::AsyncMessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Could not stop the workspace")
+        .set_description(error)
+        .show()
+        .await;
+}
+
+/// The panes with a session under way where `pane`'s agent works, `pane`
+/// among them if it has one.
+pub(super) fn in_workspace(app: AppSignals, pane: PaneId) -> Vec<PaneId> {
+    let checkout = checkout_for(app, pane);
+    let sessions = app.sessions.peek();
+    let mut panes: Vec<PaneId> = sessions
+        .iter()
+        .filter(|(other, session)| {
+            let shares = **other == pane
+                || matches!(
+                    (&checkout, &session.checkout),
+                    (Some(one), Some(other)) if one.same_as(other)
+                );
+            shares
+                && session.handle.is_some()
+                && !matches!(session.transcript.peek().status, Status::Closed { .. })
+        })
+        .map(|(other, _)| *other)
+        .collect();
+    panes.sort_unstable();
+    panes
+}
+
+/// Leave the sessions where `pane`'s agent works ([`in_workspace`]) before
+/// their pod goes: a session cut off by it would reconnect, and start the
+/// pod again. Their transcripts are kept (the leases) to say how it ended.
+pub(super) fn leave_workspace(app: AppSignals, pane: PaneId) -> Vec<Lease> {
+    let panes = in_workspace(app, pane);
+    if panes.is_empty() {
+        return Vec::new();
+    }
+    let mut sessions = app.sessions;
+    let mut sessions = sessions.write();
+    let mut left = Vec::new();
+    for pane in panes {
+        let Some(session) = sessions.get_mut(&pane) else {
+            continue;
+        };
+        session.handle = None;
+        session.transcript.write().entries.push(Entry::Notice {
+            text: "Stopping the agent's workspace".to_owned(),
+            error: false,
+        });
+        left.push(session.lease.clone());
+    }
+    left
+}
+
+/// End the sessions [`leave_workspace`] left: closed, or disconnected by
+/// `error` when the pod could not be stopped. A message waiting for the
+/// turn goes back to its composer.
+pub(super) fn end_left(left: &[Lease], error: Option<String>) {
+    for lease in left {
+        let mut transcript = lease.transcript();
+        transcript.write().apply(SessionEvent::Closed {
+            error: error.clone(),
+        });
+        let queued = transcript.write().take_queued();
+        if let Some(steer) = queued {
+            lease.composer().restore(steer);
+        }
     }
 }
 

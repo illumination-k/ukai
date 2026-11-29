@@ -387,6 +387,11 @@ gateway のクライアント（アプリと relay）は gRPC-Web で話す。gR
   ワークスペース（要求の `Workspace`）とトークンは `/acp` と同じ。`Agents.List` は `gateway.toml` のエージェントの id と、見分けるための command / args。サイドカーは TERM でスナップショットを取ってから終わるので、
   作業ツリーは idle で止まったときと同じく残る。そのワークスペースのセッションはすべて切れる。
   エージェントの新しい版を入れる（イメージを pull し直す、`npx ...@latest` で取り直す）ためのもの。
+  ユーザーが Pod を止めるのにも使う: gateway のエージェントの pane のヘッダーとパレットの「Stop this workspace's
+  pod…」は、確認のあと同じ `Agents.Restart` を呼んでつなぎ直さない（`agent_pane::stop_workspace`）。呼ぶ前に、
+  その pane と、同じワークスペースで動いているほかの pane のセッションから先に抜ける。切られたセッションは
+  自動でつなぎ直し（後述「再接続」）、Pod を立て直してしまうため。抜けた pane は「closed」になり、
+  「Reconnect」で新しい Pod に同じセッションを戻す。idle を待たずに Pod を返すためのもので、RPC は増やさない。
 - 権限は namespace の Role だけ（jobs、pods と events の参照、スケジュールのコマンド用の `pods/exec`、
   スケジュールを置く configmaps）。CRD も cluster-scoped な権限も要らない。
 - pane ごとのワークスペース: ukai は gateway のエージェントを開いた pane に鍵を作って `state.json` に残し、
