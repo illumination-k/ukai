@@ -650,22 +650,18 @@ fn FlowsView(flows: FlowsSummary, every: bool) -> Element {
                 }
                 Tile {
                     label: "Tokens",
-                    value: if tokens.turns == 0 {
-                        "—".to_owned()
-                    } else {
-                        format!("{} in · {} out", count_label(tokens.input), count_label(tokens.output))
-                    },
-                    detail: if tokens.turns == 0 {
-                        "the runs' agents report none".to_owned()
-                    } else {
-                        format!(
-                            "{} read from cache · {} written",
-                            count_label(tokens.cached_read),
-                            count_label(tokens.cached_write),
-                        )
-                    },
+                    value: if tokens.turns == 0 { "—".to_owned() } else { format!("{} in · {} out", count_label(tokens.input), count_label(tokens.output)) },
+                    detail: if tokens.turns == 0 { "the runs' agents report none".to_owned() } else { format!(
+                        "{} read from cache · {} written",
+                        count_label(tokens.cached_read),
+                        count_label(tokens.cached_write),
+                    ) },
                 }
-                Tile { label: "Outcomes", value: outcome_first, detail: outcome_rest }
+                Tile {
+                    label: "Outcomes",
+                    value: outcome_first,
+                    detail: outcome_rest,
+                }
             }
         }
         if !steps.is_empty() {
@@ -748,7 +744,11 @@ fn FlowsView(flows: FlowsSummary, every: bool) -> Element {
                             }
                             td { class: "mono title", title: "{run.run}", "{run.run}" }
                             td { class: "mono",
-                                {run.session_id.as_deref().map_or_else(|| "shell".to_owned(), |id| short(Some(id)))}
+                                {
+                                    run.session_id
+                                        .as_deref()
+                                        .map_or_else(|| "shell".to_owned(), |id| short(Some(id)))
+                                }
                             }
                             td { class: "num", "{duration_label(run.duration_ms)}" }
                             td { class: "num", "{run.nodes.len()}" }
@@ -805,9 +805,7 @@ fn FlowRunDetail(run: FlowRunRecord) -> Element {
                     let said = said.join(" · ");
                     rsx! {
                         div { key: "{index}", class: "turn-tool",
-                            span { class: "num",
-                                {node.duration_ms.map(duration_label).unwrap_or_else(|| "—".to_owned())}
-                            }
+                            span { class: "num", {node.duration_ms.map(duration_label).unwrap_or_else(|| "—".to_owned())} }
                             span { class: "muted", "{node.kind}" }
                             span { class: "title", title: "{said}", "{said}" }
                             span { class: if node.status == "failed" { "failed" } else { "muted" }, "{node.status}" }
