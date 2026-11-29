@@ -367,7 +367,7 @@ async fn run_command(
     command: &str,
     mut stop: oneshot::Receiver<()>,
 ) -> Outcome {
-    let hold = match crate::connect_relay_at(endpoint).await {
+    let hold = match crate::bridge::connect_relay_at(endpoint).await {
         Ok(upstream) => tokio::spawn(async move {
             // Read, so pings are answered, until the run drops it.
             let (_tx, mut rx) = upstream.split();

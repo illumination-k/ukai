@@ -1,0 +1,449 @@
+/* ---- sidebar ---------------------------------------------------------- */
+
+.sidebar {
+  display: flex;
+  flex: 0 0 260px;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--border);
+  background: var(--sidebar);
+}
+
+.sidebar.hidden,
+.sidebar-column[hidden] {
+  display: none;
+}
+
+/* With a workspace opened, the second column takes its own width. */
+.sidebar.wide {
+  flex-basis: 520px;
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  margin: 8px 0 4px;
+  padding: 0 8px;
+}
+
+.sidebar-header .section-label {
+  flex: 1;
+  padding-left: 8px;
+}
+
+.project-select {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin-right: 4px;
+}
+
+button.project-trigger {
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 6px 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--fg);
+  font: 600 13px var(--font);
+}
+
+button.project-trigger:hover,
+button.project-trigger.open {
+  border-color: var(--border);
+  background: var(--hover);
+}
+
+.project-trigger .row-icon {
+  display: inline-flex;
+  color: var(--muted-fg);
+}
+
+.project-trigger .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-trigger .caret {
+  display: inline-flex;
+  opacity: 0.7;
+  transform: rotate(90deg);
+}
+
+/* Opens downward from the header, as wide as the column. */
+.config-menu.project-menu {
+  top: calc(100% + 4px);
+  bottom: auto;
+  width: auto;
+  min-width: 100%;
+  max-width: 360px;
+}
+
+.sidebar-columns {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.sidebar-column {
+  flex: 0 0 260px;
+  min-width: 0;
+  padding-bottom: 8px;
+  overflow-y: auto;
+}
+
+.sidebar-detail {
+  flex: 1 1 260px;
+  border-left: 1px solid var(--border);
+}
+
+.detail-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 4px 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.detail-header .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-header .meta {
+  overflow: hidden;
+  color: var(--muted-fg);
+  font-size: 11px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-header button.icon {
+  margin-left: auto;
+}
+
+.tree-divider {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--border);
+}
+
+/* A workspace opens beside rather than under: its chevron points there. */
+.workspace-row .fold-hint {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 12px;
+  margin-left: auto;
+  color: var(--muted-fg);
+  opacity: 0;
+}
+
+.workspace-row:hover .fold-hint,
+.workspace-row.selected .fold-hint {
+  opacity: 1;
+}
+
+.workspace-row .meta + .fold-hint {
+  margin-left: 0;
+}
+
+.workspace-row:has(.row-actions button):hover .fold-hint {
+  display: none;
+}
+
+.section-label {
+  overflow: hidden;
+  color: color-mix(in srgb, var(--muted-fg) 80%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 16px;
+}
+
+.sidebar-empty p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 8px;
+}
+
+.project-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 0 6px 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.row:hover {
+  background: var(--hover);
+}
+
+.row.selected,
+.row.focused {
+  border-color: color-mix(in srgb, var(--border) 60%, transparent);
+  background: var(--selected);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--fg) 4%, transparent);
+}
+
+.row-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  color: var(--muted-fg);
+}
+
+.project-row {
+  font-weight: 600;
+}
+
+.row-actions {
+  display: flex;
+  gap: 2px;
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.row:hover .row-actions {
+  max-width: 80px;
+  opacity: 1;
+}
+
+/* ---- the tree --------------------------------------------------------- */
+
+/* Each row is indented by its depth in the tree, set as `--depth`. */
+.tree .row {
+  padding-left: calc(4px + var(--depth, 0) * 14px);
+}
+
+.tree-head .fold {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 12px;
+  margin-right: -4px;
+  color: var(--muted-fg);
+  transition: transform 0.15s;
+}
+
+.tree-head .fold.open {
+  transform: rotate(90deg);
+}
+
+.tree .row .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-head .meta {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--muted-fg);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-head .dot {
+  flex: none;
+  margin-left: auto;
+}
+
+.tree-head .dot + .meta {
+  margin-left: 0;
+}
+
+/* The actions take the place of what the row says while it is hovered. */
+.tree-head:has(.row-actions button):hover .meta,
+.tree-head:has(.row-actions button):hover .dot {
+  display: none;
+}
+
+.tree-head:not(.project-row) {
+  min-height: 26px;
+  color: color-mix(in srgb, var(--fg) 80%, transparent);
+  font-size: 12.5px;
+}
+
+.tree-head .row-actions {
+  margin-left: auto;
+}
+
+.tree-subhead {
+  min-height: 24px;
+  color: var(--muted-fg);
+  font-size: 11.5px;
+  cursor: default;
+}
+
+.tree-subhead:hover {
+  background: none;
+}
+
+.tree-subhead .row-actions {
+  margin-left: auto;
+}
+
+/* Hints and errors line up with the rows at their depth. */
+.tree .tree-hint {
+  margin: 2px 8px 4px calc(10px + var(--depth, 0) * 14px);
+}
+
+.row-actions button.icon {
+  width: 22px;
+  height: 22px;
+}
+
+.agent-row {
+  min-height: 28px;
+  font-size: 12.5px;
+}
+
+/* An agent in the active tab: the same accent line as the tab itself. */
+.agent-row.current {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.agent-row.current.focused {
+  box-shadow:
+    inset 2px 0 0 var(--accent),
+    0 1px 2px color-mix(in srgb, var(--fg) 4%, transparent);
+}
+
+.agent-row .dot {
+  margin: 0 4px;
+}
+
+.agent-row .meta,
+.launch-row .meta {
+  color: var(--muted-fg);
+  font-size: 11px;
+}
+
+.agent-row .tab-number {
+  min-width: 16px;
+  color: color-mix(in srgb, var(--muted-fg) 70%, transparent);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.launch-row {
+  color: color-mix(in srgb, var(--fg) 80%, transparent);
+}
+
+.launch-row:hover .row-icon {
+  color: var(--fg);
+}
+
+/* A gateway heads its agents; it is not something to open. */
+.launch-row.launch-gateway {
+  color: var(--muted-fg);
+  cursor: default;
+}
+
+.launch-row.launch-gateway:hover {
+  background: none;
+}
+
+.report-row {
+  color: color-mix(in srgb, var(--fg) 80%, transparent);
+  font-size: 12.5px;
+}
+
+.report-row .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-row .meta {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--muted-fg);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.report-row.open .row-icon {
+  color: var(--fg);
+}
+
+.hint {
+  margin: 4px 8px;
+  font-size: 12px;
+}
+
+.config-error {
+  margin: 4px 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--destructive) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--destructive) 5%, transparent);
+  color: var(--destructive);
+  font: 11px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sidebar-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: auto;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-fg);
+  font-size: 11px;
+}
+
+.footer-warning {
+  color: var(--attention);
+  cursor: help;
+}

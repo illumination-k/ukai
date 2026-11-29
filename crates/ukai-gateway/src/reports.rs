@@ -136,3 +136,5 @@ impl gw::workspace_reports_server::WorkspaceReports for PodReports {
         Ok(Response::new(answered))
     }
 }
+
+pub mod http;

@@ -1,0 +1,664 @@
+/* ---- tabs ------------------------------------------------------------- */
+
+.workbench {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.tabbar {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  height: 36px;
+  padding-top: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--sidebar);
+}
+
+.tabbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Inactive tabs sit back on the bar's gray; the active one takes the panes'
+   background and carries the accent line the sidebar's
+   rows of the same tab carry. */
+.tab {
+  position: relative;
+  display: flex;
+  flex: 0 1 200px;
+  align-items: center;
+  gap: 6px;
+  min-width: 72px;
+  padding: 0 6px 0 12px;
+  border-top: 1px solid transparent;
+  border-right: 1px solid var(--border);
+  color: var(--muted-fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tab:first-child {
+  border-left: 1px solid var(--border);
+}
+
+.tab:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.tab.active {
+  background: var(--bg);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.tab.active::after {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  left: -1px;
+  height: 2px;
+  background: var(--accent);
+  content: "";
+}
+
+.tab button.close {
+  width: 18px;
+  height: 18px;
+  color: transparent;
+}
+
+.tab:hover button.close,
+.tab.active button.close {
+  color: var(--muted-fg);
+}
+
+.tab button.close:hover {
+  background: var(--muted);
+  color: var(--fg);
+}
+
+.tab .dot {
+  width: 7px;
+  height: 7px;
+}
+
+button.sidebar-toggle {
+  align-self: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: 0 4px;
+}
+
+button.new-tab {
+  align-self: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: 6px;
+}
+
+/* ---- panes ------------------------------------------------------------ */
+
+/* Each pane is placed over the area by `placement` in layout.rs rather than
+   nested in its splits, so that a split never remounts a pane. */
+.panes {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.pane-slot {
+  position: absolute;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* A pane of a tab that is not shown stays mounted, out of sight. */
+.pane-slot.hidden {
+  display: none;
+}
+
+/* Panes touch; the divider is the only separation: a 1px line on the
+   boundary, with a wider grip laid over the panes. */
+.divider {
+  position: absolute;
+  z-index: 2;
+  background: var(--divider);
+}
+
+.divider.horizontal {
+  width: 1px;
+  margin-left: -1px;
+  cursor: col-resize;
+}
+
+.divider.vertical {
+  height: 1px;
+  margin-top: -1px;
+  cursor: row-resize;
+}
+
+.divider::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.divider.horizontal::after {
+  inset: 0 -3px;
+}
+
+.divider.vertical::after {
+  inset: -3px 0;
+}
+
+.divider:hover {
+  background: var(--muted-fg);
+}
+
+.workbench.dragging {
+  user-select: none;
+}
+
+/* Over everything while a boundary is dragged, so the pointer is followed
+   wherever it goes. */
+.drag-overlay {
+  position: fixed;
+  z-index: 100;
+  inset: 0;
+}
+
+.drag-overlay.horizontal {
+  cursor: col-resize;
+}
+
+.drag-overlay.vertical {
+  cursor: row-resize;
+}
+
+.pane > header {
+  cursor: grab;
+  user-select: none;
+}
+
+.pane > header button {
+  cursor: default;
+}
+
+.workbench.moving,
+.workbench.moving .pane > header {
+  cursor: grabbing;
+}
+
+.pane.moving {
+  opacity: 0.5;
+}
+
+.drop-zones {
+  position: absolute;
+  z-index: 50;
+  inset: 0;
+}
+
+.drop-zone {
+  position: absolute;
+}
+
+.drop-zone.left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 25%;
+}
+
+.drop-zone.right {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 25%;
+}
+
+.drop-zone.top {
+  top: 0;
+  right: 25%;
+  left: 25%;
+  height: 25%;
+}
+
+.drop-zone.bottom {
+  right: 25%;
+  bottom: 0;
+  left: 25%;
+  height: 25%;
+}
+
+.drop-zone.center {
+  inset: 25%;
+}
+
+.drop-preview {
+  position: absolute;
+  border: 2px solid var(--fg);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  pointer-events: none;
+}
+
+.drop-preview.left {
+  inset: 4px 50% 4px 4px;
+}
+
+.drop-preview.right {
+  inset: 4px 4px 4px 50%;
+}
+
+.drop-preview.top {
+  inset: 4px 4px 50% 4px;
+}
+
+.drop-preview.bottom {
+  inset: 50% 4px 4px 4px;
+}
+
+.drop-preview.center {
+  inset: 4px;
+  border-style: dashed;
+}
+
+.workbench.moving .tab:hover,
+.workbench.moving .new-tab:hover {
+  outline: 2px solid var(--fg);
+  outline-offset: -2px;
+}
+
+.pane {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.pane > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-fg);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Only a split tab needs to say which pane has focus. */
+.panes.split .pane.focused > header {
+  box-shadow: inset 0 -2px 0 var(--fg);
+}
+
+.panes.split .pane:not(.focused) {
+  opacity: 0.92;
+}
+
+.pane > header .title {
+  overflow: hidden;
+  color: var(--fg);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+/* What the session is about, giving way before the pane's own title does. */
+.pane > header .session-title,
+.agent-row .session-title {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-row .session-title {
+  flex: 1 1 0;
+  font-size: 11.5px;
+}
+
+.agent-row .name:has(+ .session-title) {
+  flex: none;
+}
+
+.crumb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crumb-sep {
+  color: color-mix(in srgb, var(--muted-fg) 60%, transparent);
+}
+
+.status {
+  font-size: 11px;
+}
+
+.status.attention {
+  color: var(--attention);
+  font-weight: 600;
+}
+
+.status.closed {
+  color: var(--error);
+}
+
+.agent-name {
+  overflow: hidden;
+  color: color-mix(in srgb, var(--muted-fg) 70%, transparent);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+
+.agent-name::before {
+  margin-right: 6px;
+  content: "·";
+}
+
+.spacer {
+  flex: 1;
+}
+
+.pane-tools {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.pane.focused .pane-tools,
+.pane > header:hover .pane-tools {
+  opacity: 1;
+}
+
+.pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--muted-fg);
+}
+
+/* A report's own web view is laid over this element. */
+.report-host {
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.report-error {
+  padding: 24px;
+  color: var(--muted-fg);
+}
+
+/* A browser pane: a bar to move around in the page, and the page's own web
+   view laid over the host under it. */
+.browser {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.browser-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.browser-origin {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  padding: 0 4px 0 6px;
+  color: var(--muted-fg);
+  font: 12px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-address,
+.port-prompt input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--bg);
+  color: var(--fg);
+  font: 12px var(--mono);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.browser-address:focus,
+.port-prompt input:focus {
+  border-color: var(--ring);
+}
+
+.browser-host {
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.port-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 0 6px 8px;
+}
+
+.port-prompt input {
+  width: 100%;
+  height: 28px;
+}
+
+.picker-panel .port-prompt {
+  max-width: 320px;
+  padding-left: 0;
+}
+
+.connect {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 24px;
+  text-align: center;
+}
+
+.connect p,
+.chat-empty p {
+  margin: 0;
+}
+
+.connect .title,
+.chat-empty .title {
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.connect .actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.update-offer {
+  max-width: 480px;
+  margin: auto;
+}
+
+/* ---- picker (empty pane) ---------------------------------------------- */
+
+.picker {
+  display: flex;
+  justify-content: center;
+  padding: 48px 16px 16px;
+}
+
+.picker-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 520px;
+}
+
+.picker-panel h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.picker-panel p {
+  margin: -6px 0 0;
+  font-size: 12px;
+}
+
+.picker-panel .open-file {
+  align-self: flex-start;
+  gap: 6px;
+}
+
+.picker-panel .open-other {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+
+.segmented button {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted-fg);
+  font-size: 12px;
+}
+
+.segmented button:hover {
+  color: var(--fg);
+}
+
+.segmented button.active {
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+.choice-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.choice-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+  color: var(--muted-fg);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.choice-group p {
+  margin: 0;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.choice {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 2px 12px;
+  height: auto;
+  padding: 10px 12px 10px 14px;
+  border-radius: 0;
+  background: none;
+  color: var(--fg);
+  font-weight: 400;
+  text-align: left;
+}
+
+.choice + .choice {
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.choice:hover {
+  background: var(--hover);
+}
+
+.choice-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.choice-head .name {
+  flex: none;
+  font-weight: 500;
+}
+
+.choice code {
+  grid-column: 1;
+  overflow: hidden;
+  color: var(--muted-fg);
+  font: 11px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice .chevron {
+  grid-row: 1 / 3;
+  grid-column: 2;
+  color: var(--muted-fg);
+}
