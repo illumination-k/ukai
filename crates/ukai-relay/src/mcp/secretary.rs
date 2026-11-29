@@ -136,7 +136,8 @@ pub fn instructions() -> String {
         "\n\nSecretary: you are the user's secretary for the other agents this ukai gateway \
          runs, each in a workspace of its own. `{LIST_WORKSPACES}` shows the running \
          workspaces and their sessions — whether a turn is running, how the last one \
-         ended, and whether the agent waits for the user. `{READ_SESSION}` reads the end \
+         ended, whether background tasks it will hear the end of still run (it has not \
+         finished then, though no turn runs), and whether the agent waits for the user. `{READ_SESSION}` reads the end \
          of a session. `{PROMPT_SESSION}` gives a session whose turn is not running a new \
          prompt, and `{START_SESSION}` starts a session in a workspace (starting it if it \
          is not running) with a prompt; a new workspace key gives a workspace of its own. \
@@ -639,6 +640,11 @@ fn show_workspaces(workspaces: &[gw::RunningWorkspace]) -> String {
                 (None, false) => "idle".to_owned(),
             };
             text.push_str(&format!(": {state}"));
+            match session.background {
+                0 => {}
+                1 => text.push_str(", 1 background task still running"),
+                n => text.push_str(&format!(", {n} background tasks still running")),
+            }
             if session.waiting {
                 text.push_str(", WAITING for the user to answer a permission request");
             }
@@ -801,6 +807,7 @@ mod tests {
                 waiting: true,
                 last_prompt: Some("fix\nthe build".into()),
                 last_reply: None,
+                background: 2,
             }],
             unreachable: None,
         }
@@ -816,7 +823,10 @@ mod tests {
         let text = listed.and_then(Result::ok).unwrap_or_default();
         assert!(text.contains("agent `claude`, workspace `k1`"), "{text}");
         assert!(
-            text.contains("session `s1` \"Build fix\": idle, last turn: end_turn, WAITING"),
+            text.contains(
+                "session `s1` \"Build fix\": idle, last turn: end_turn, 2 background tasks \
+                 still running, WAITING"
+            ),
             "{text}"
         );
         assert!(text.contains("last prompt: fix the build"), "{text}");

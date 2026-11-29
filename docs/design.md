@@ -146,7 +146,8 @@ UI は「再起動して更新」か「そのまま開始」（`SessionHandle::p
 
 UI は ACP のスキーマ型を直接触らない。`ukai-acp` が `SessionEvent`（`crates/ukai-acp/src/session/event.rs`）に畳む:
 `Preparing` / `UpdateAvailable` / `UpdateMissed` / `Ready` / `AgentMessage` / `AgentThought` / `ToolCall` / `ToolCallUpdate` / `Plan` / `Commands` /
-`PermissionRequested` / `FileWritten` / `ConfigChanged` / `ConfigFailed` / `TurnStarted` / `TurnRunning` / `TurnEnded` / `PromptFailed` / `SteerFailed` / `Closed`。
+`PermissionRequested` / `FileWritten` / `ConfigChanged` / `ConfigFailed` / `TurnStarted` / `TurnRunning` / `TurnEnded` / `PromptFailed` / `SteerFailed` /
+`BackgroundStarted` / `BackgroundEnded` / `Closed`。
 `Preparing` と `TurnRunning` は relay / gateway の拡張通知（`_ukai/progress`、`_ukai/turn_state`）から作る。
 UI からは `SessionHandle`（`proceed` / `prompt` / `steer` / `cancel` / `resolve_permission` / `set_config`）で操作する。
 
@@ -172,6 +173,23 @@ UI からは `SessionHandle`（`proceed` / `prompt` / `steer` / `cancel` / `reso
   同じ feed に `_meta.claudeCode.parentToolUseId` 付きで流れ、並列に走るサブエージェント同士で混ざる。これは
   `Subagent { parent, event }` で包んで運び、`Transcript` は起動したツール呼び出しの `Entry::Tool::children` に
   畳み込む（親が見つからなければエージェント自身のものとして扱う）。pane ではそのツール呼び出しの行を開くと見える。
+- **ターンの外で続く作業（バックグラウンド）。** ターンが終わっても、エージェントが残したコマンドや flow の run が
+  まだ動いていて、終われば自分でターンを始めることがある。「ターンが終わった」と「もう何も残っていない」を
+  区別できるよう、`BackgroundStarted(Background { id, title, kind })` / `BackgroundEnded { id }` で運ぶ。
+  `kind` は `Task`（残した作業。終わりをエージェントが知らされる）か `Turn`（prompt なしでエージェントが
+  自分で回しているターン。待っているのではなく作業中）。出どころは 2 つ:
+  - エージェント自身のもの: `initialize` の `clientCapabilities._meta.jetbrains.air` に
+    `{ version: 1, capabilities: ["asyncTasks"] }` を付けると（`background_capability`）、claude-agent-acp が
+    `session/update` で `async_task_spawned`（`taskType: "turn"` は自分のターン）と
+    `async_task_state_update`（`completed` / `failed` / `stopped` で終わり）を送る。JetBrains AIR 向けの
+    非標準の拡張で、ACP のスキーマにない更新なので、`session/update` は型なしで受けてスキーマで読めなかった
+    ものをこれとして読む（`translate_params`）。`async_task_progress` は何も変えない。対応していない
+    エージェント（codex-acp、古い claude-agent-acp）は何も送らないので、今までどおりに見える。バックグラウンドの
+    サブエージェントはこの拡張の対象外で、claude-agent-acp はその間ターンを終わらせない。
+  - relay が知っているもの: セッションが待っている flow の run は `_ukai/background`
+    （`{ sessionId, id, title?, state: "running" | "ended" }`）で来る（下の「終わったらエージェントを起こす」）。
+    `Transcript::background` が今あるものを持つ。再接続（`Reconnecting`）と切断で空にし、リプレイと relay の
+    通知で作り直す。
 - `TurnStarted` は `prompt` が出た時点、`TurnEnded` は `session/prompt` の応答で、応答の `usage`（ACP の unstable
   `unstable_end_turn_token_usage`。入力・出力・思考・キャッシュ読み書きのトークン）を `TokenUsage` として運ぶ。
   relay はクライアント不在で終わったターンの `_ukai/turn_state` の `idle` にも同じ `usage` を載せる。
@@ -275,7 +293,8 @@ gateway のクライアント（アプリと relay）は gRPC-Web で話す。gR
   `shareProcessNamespace` を足す手もあるが、sidecar（git の資格情報を持つ）のプロセスがエージェントから
   見えるようになるので使わない。
 - エージェントには `initialize` を 1 回だけ送り、各クライアントの `initialize` には記録で答える
-  （`loadSession` を広告する）。
+  （`loadSession` を広告する）。エージェントの相手は relay なので、バックグラウンドの作業を知らせてもらう宣言
+  （`background_capability`）は relay の `initialize` にも付ける。
 - セッションごとに `session/update` と、転送したユーザーの prompt を記録する。既知のセッションへの
   `session/load` には記録の再生で答えるので、切断中に起きたことも履歴に入る。relay が知らないセッション
   （relay の再起動後など）はエージェントに load させ、その再生を記録する。
@@ -531,8 +550,12 @@ workspace = { git = "https://github.com/o/r" }
   届かない（自分に prompt を送り続けないように）。
   - `list_workspaces`: ready な Pod のうち `ukai.dev/agent` の注釈がある（＝この版以降に作られた）ものを、
     エージェントとワークスペース（`shared` か pane の鍵。注釈 `ukai.dev/pane`）ごとに、各 relay の
-    `GET /sessions` で聞いて並べる。セッションごとに、ターンが動いているか、最後のターンの終わり方
-    （`stopReason`）、答えを待つ要求（パーミッション）があるか、題、最後の prompt と返答の冒頭（300 文字）。
+    `GET /sessions` で聞いて並べる。セッションごとに、ターンが動いているか（エージェントが自分で
+    回しているターンも含む）、最後のターンの終わり方（`stopReason`）、答えを待つ要求（パーミッション）が
+    あるか、ターンの外でまだ動いている作業の数（`background`。エージェントのバックグラウンドのタスクと、
+    待っている flow の run。hub が `async_task_*` を通しながら数える）、題、最後の prompt と返答の冒頭
+    （300 文字）。アプリの一覧は、ターンが動いておらず `background` が残るセッションを「Tasks running」として
+    「Finished」と分ける。
     relay ごとに 5 秒で諦め、答えなかったものはそう書く。
   - `read_session`: `GET /sessions/<id>/transcript?limit=` で末尾から（既定 20、最大 200 件）。記録の
     `session/update` をチャンクをつないだ prompt・返答・ツール呼び出しに畳んだもの（`hub::digest`。
@@ -1088,13 +1111,19 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
   - ドロップダウンで選んだプロジェクトが選択中のプロジェクト（空 pane で最初に選ばれているプロジェクト）。
 - エージェントの状態は全面（サイドバー・タブ・pane ヘッダ）で同じ語彙: 作業中は黄のスピナー、待機は緑、
   **未回答のパーミッション要求がある間はオレンジ**（`Transcript::awaiting_permission`）、エラー切断は赤、それ以外は灰。
+  ターンの間でバックグラウンドの作業（`Transcript::background_tasks`）が残っていれば緑の輪と
+  「N tasks running」（ホバーで一覧）で、何も残っていない「ready」と分ける。エージェントが prompt なしで自分の
+  ターンを回している間（`working_unprompted`）は作業中と同じ。
   タブは中の pane のうち最も注意を要する状態を出す。
-- **未読と通知（orca に倣う）。** ターン終了（ユーザーの cancel を除く）・パーミッション要求・prompt の失敗・
-  エラー切断を `ukai_core::Alert` とし、その pane を見ていなければ（ウィンドウが前面で、かつフォーカス中の pane
+- **未読と通知（orca に倣う）。** ターン終了（ユーザーの cancel を除く。エージェントが自分で回したターンの
+  終わりも同じ）・パーミッション要求・prompt の失敗・エラー切断を `ukai_core::Alert` とし、その pane を見ていなければ（ウィンドウが前面で、かつフォーカス中の pane
   でなければ）未読にする。未読はサイドバーの行（太字 + 青い点）・タブ（青い点）・pane ヘッダ（`new`）に出し、
   pane にフォーカスが移るかウィンドウが前面に戻ったときにフォーカス中の pane から消す。ウィンドウが背面にある間は
   デスクトップ通知（`notify-rust`。Linux は zbus なので libdbus は不要）も出し、パーミッション要求ではウィンドウの
   注意喚起もする。通知の本文は `エージェント · プロジェクト` と要約だけで、ヘッダ値など設定由来の値は載せない。
+  ターン終了の要約は、バックグラウンドの作業が残っていれば「Ended its turn; N background tasks are still
+  running」、なければ「Finished its turn」。作業 1 つが終わっただけでは通知しない（エージェントがそれに
+  答えるターンの終わりで通知する）。
 - **差分のレビュー（orca に倣う）。** 差分を持つツール呼び出しは `+n −m` 付きの行になり、開くと行番号付きの
   unified diff（前後 3 行、`similar`。1 呼び出し 400 行まで）を出す。行にホバーして「+」でコメントを付けると
   入力欄の上に溜まり、次の送信で `review_prompt` が「場所・コメント・該当行」の一覧を本文の前に付けて送る
@@ -1425,6 +1454,11 @@ run は始めたターンより長く続き、MCP サーバーからターンは
   `stop_flow` で run 全体を止めたとき。pane からユーザーが止めた run では起こす。
 - **待たれている run がある間、relay は idle で終了しない**（ターンもクライアントもなくても）。そうしないと、
   長い run の途中で Pod が落ちる。
+- 待たれている run の一覧は、変わるたびに hub に渡す（`Hub::await_flows`）。hub はそのセッションに
+  つないでいるクライアントに `_ukai/background` で run の始まりと終わりを伝え（`id` は `flow:<run>`）、
+  後からつないだクライアントには `session/load` の応答の後で今待っているものを伝える。pane と秘書の一覧が
+  「run を待っている」と「終わった」を区別できるのはこれによる。エージェント自身のバックグラウンドのタスクは
+  エージェントの `session/update` がそのまま通り、記録されてリプレイされるので、relay からは伝えない。
 
 ### 読み方（relay / gateway）
 

@@ -134,7 +134,7 @@ pub(super) fn TabBar() -> Element {
 
 /// The state a tab shows: that of its most pressing agent pane.
 fn tab_state(sessions: Sessions, panes: &[PaneId]) -> Option<&'static str> {
-    const ORDER: [&str; 5] = ["attention", "closed", "busy", "ready", "idle"];
+    const ORDER: [&str; 6] = ["attention", "closed", "busy", "background", "ready", "idle"];
     panes
         .iter()
         .filter(|pane| sessions.peek().contains_key(pane))

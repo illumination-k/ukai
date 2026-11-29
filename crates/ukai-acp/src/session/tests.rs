@@ -15,8 +15,8 @@ use agent_client_protocol::schema::v1::{
 };
 use agent_client_protocol::schema::v1::{
     AvailableCommandInput, ContentBlock, ContentChunk, EmbeddedResourceResource, ImageContent,
-    ListSessionsRequest, PromptRequest, SessionConfigOptionValue, SessionId, SessionUpdate,
-    SetSessionConfigOptionRequest,
+    ListSessionsRequest, PromptRequest, SessionConfigOptionValue, SessionId, SessionNotification,
+    SessionUpdate, SetSessionConfigOptionRequest,
 };
 use agent_client_protocol::{Channel, ConnectionTo};
 use tempfile::TempDir;
@@ -47,6 +47,8 @@ struct Caps {
 ///   tool call of its own
 /// - `blocks`: describes every block of the prompt, then `end_turn`
 /// - `usage`: reports context use and cost, then `end_turn`
+/// - `background`: a background task starts, progresses, and ends, as
+///   claude-agent-acp reports one; then a flow run does, as a relay does
 /// - `commands`: lists two slash commands, then `end_turn`
 /// - `wait`: waits for a steer, says `steered: <text>`, then `end_turn`
 /// - anything else: the prompt fails
@@ -223,6 +225,44 @@ fn mock_agent(caps: Caps) -> impl ConnectTo<Client> {
                                             .thought_tokens(4),
                                     ),
                                 );
+                            } else if text == "background" {
+                                for update in [
+                                    serde_json::json!({
+                                        "sessionUpdate": "async_task_spawned",
+                                        "asyncTaskId": "t1",
+                                        "name": "Bash",
+                                        "taskType": "local_bash",
+                                        "description": "npm run build",
+                                        "showInTranscript": true,
+                                        "canStop": true,
+                                    }),
+                                    serde_json::json!({
+                                        "sessionUpdate": "async_task_progress",
+                                        "asyncTaskId": "t1",
+                                        "summary": "compiling",
+                                    }),
+                                    serde_json::json!({
+                                        "sessionUpdate": "async_task_state_update",
+                                        "asyncTaskId": "t1",
+                                        "state": "completed",
+                                    }),
+                                ] {
+                                    cx.send_notification(untyped(
+                                        "session/update",
+                                        serde_json::json!({ "sessionId": SESSION, "update": update }),
+                                    ))?;
+                                }
+                                for state in ["running", "ended"] {
+                                    cx.send_notification(untyped(
+                                        BACKGROUND_METHOD,
+                                        serde_json::json!({
+                                            "sessionId": SESSION,
+                                            "id": "flow:weekly",
+                                            "title": "flow weekly",
+                                            "state": state,
+                                        }),
+                                    ))?;
+                                }
                             } else if text == "usage" {
                                 cx.send_notification(SessionNotification::new(
                                     session.clone(),
@@ -909,6 +949,30 @@ async fn reports_usage() {
 }
 
 #[tokio::test]
+async fn reports_background_work() {
+    let mut harness = Harness::start().await;
+    let task = |id: &str, title: &str| {
+        SessionEvent::BackgroundStarted(Background {
+            id: id.into(),
+            title: title.into(),
+            kind: BackgroundKind::Task,
+        })
+    };
+    assert_eq!(
+        harness.turn("background").await,
+        vec![
+            task("t1", "npm run build"),
+            SessionEvent::BackgroundEnded { id: "t1".into() },
+            task("flow:weekly", "flow weekly"),
+            SessionEvent::BackgroundEnded {
+                id: "flow:weekly".into()
+            },
+            end_turn(),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn announces_the_turn_start() {
     let mut harness = Harness::start().await;
     assert!(harness.handle.prompt("hello"));
@@ -1279,11 +1343,14 @@ impl Server {
 }
 
 fn turn_state(state: &str) -> UntypedMessage {
-    UntypedMessage::new(
+    untyped(
         TURN_STATE_METHOD,
         serde_json::json!({ "sessionId": SESSION, "state": state, "stopReason": "end_turn" }),
     )
-    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn untyped(method: &str, params: serde_json::Value) -> UntypedMessage {
+    UntypedMessage::new(method, params).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The agent end of connection `conn` to `server`.
@@ -1571,6 +1638,43 @@ fn a_relay_reads_an_update_as_a_client_hears_it() {
         Some(SessionEvent::AgentThought { text: "hm".into() })
     );
     assert_eq!(update_event(&serde_json::json!({ "nope": 1 })), None);
+}
+
+#[rstest::rstest]
+#[case::a_task(
+    serde_json::json!({ "sessionUpdate": "async_task_spawned", "asyncTaskId": "t1", "name": "Bash", "taskType": "local_bash", "description": " sleep 9 " }),
+    Some(SessionEvent::BackgroundStarted(Background { id: "t1".into(), title: "sleep 9".into(), kind: BackgroundKind::Task })),
+)]
+#[case::a_turn_of_its_own(
+    serde_json::json!({ "sessionUpdate": "async_task_spawned", "asyncTaskId": "a1", "name": "Claude is working", "taskType": "turn", "description": "" }),
+    Some(SessionEvent::BackgroundStarted(Background { id: "a1".into(), title: "Claude is working".into(), kind: BackgroundKind::Turn })),
+)]
+#[case::unnamed(
+    serde_json::json!({ "sessionUpdate": "async_task_spawned", "asyncTaskId": "t1" }),
+    Some(SessionEvent::BackgroundStarted(Background { id: "t1".into(), title: "background task".into(), kind: BackgroundKind::Task })),
+)]
+#[case::progress(serde_json::json!({ "sessionUpdate": "async_task_progress", "asyncTaskId": "t1", "summary": "x" }), None)]
+#[case::still_running(serde_json::json!({ "sessionUpdate": "async_task_state_update", "asyncTaskId": "t1", "state": "running" }), None)]
+#[case::paused(serde_json::json!({ "sessionUpdate": "async_task_state_update", "asyncTaskId": "t1", "state": "paused" }), None)]
+#[case::completed(serde_json::json!({ "sessionUpdate": "async_task_state_update", "asyncTaskId": "t1", "state": "completed" }), Some(SessionEvent::BackgroundEnded { id: "t1".into() }))]
+#[case::failed(serde_json::json!({ "sessionUpdate": "async_task_state_update", "asyncTaskId": "t1", "state": "failed" }), Some(SessionEvent::BackgroundEnded { id: "t1".into() }))]
+#[case::stopped(serde_json::json!({ "sessionUpdate": "async_task_state_update", "asyncTaskId": "t1", "state": "stopped" }), Some(SessionEvent::BackgroundEnded { id: "t1".into() }))]
+#[case::without_an_id(serde_json::json!({ "sessionUpdate": "async_task_spawned", "name": "Bash" }), None)]
+#[case::another_extension(serde_json::json!({ "sessionUpdate": "subagent_spawned", "asyncTaskId": "t1" }), None)]
+fn a_relay_reads_background_work(
+    #[case] update: serde_json::Value,
+    #[case] expected: Option<SessionEvent>,
+) {
+    let params = serde_json::json!({ "sessionId": "s1", "update": update });
+    assert_eq!(update_event(&params), expected);
+}
+
+#[test]
+fn asks_to_be_told_of_background_work() {
+    assert_eq!(
+        serde_json::Value::Object(background_capability()),
+        serde_json::json!({ "jetbrains": { "air": { "version": 1, "capabilities": ["asyncTasks"] } } })
+    );
 }
 
 #[rstest::rstest]

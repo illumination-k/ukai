@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ukai_acp::{
-    Attachment, ConfigOption, FileDiff, PastSession, PermissionChoice, PermissionId, PlanItem,
-    Prompt, PromptCaps, RestoreOutcome, SessionEvent, SlashCommand, ToolStatus, Update, Usage,
+    Attachment, Background, BackgroundKind, ConfigOption, FileDiff, PastSession, PermissionChoice,
+    PermissionId, PlanItem, Prompt, PromptCaps, RestoreOutcome, SessionEvent, SlashCommand,
+    ToolStatus, Update, Usage,
 };
 use ukai_domain::checkout::CommandOutput;
 
@@ -119,6 +120,9 @@ pub struct Transcript {
     /// restart to update, or [`Self::skip_update`] and start as it is.
     pub update: Option<Update>,
     pub connection: Connection,
+    /// What the session goes on with outside a prompt turn, oldest first: a
+    /// turn that ended with some left has not said everything yet.
+    pub background: Vec<Background>,
     /// While reconnecting, the history the agent replays, which replaces
     /// [`Self::entries`] once the session is back (see [`reconcile`]).
     replay: Option<Vec<Entry>>,
@@ -210,6 +214,7 @@ impl Default for Transcript {
             queued: None,
             update: None,
             connection: Connection::Connected,
+            background: Vec::new(),
             replay: None,
             unsent: 0,
         }
@@ -220,8 +225,9 @@ impl Default for Transcript {
 /// at its pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Alert {
-    /// A turn ended on its own (not by the user's cancel).
-    Finished,
+    /// A turn ended on its own (not by the user's cancel), with
+    /// `background` tasks left running that the agent may yet answer.
+    Finished { background: usize },
     /// The agent is blocked on a permission request.
     NeedsInput { title: String },
     /// A new session waits on whether to update the agent first.
@@ -231,11 +237,23 @@ pub enum Alert {
 }
 
 impl Alert {
-    /// The alert `event` raises, if any.
-    pub fn of(event: &SessionEvent) -> Option<Self> {
+    /// The alert `event` raises in a session that stands as `transcript`
+    /// before it, if any.
+    pub fn of(event: &SessionEvent, transcript: &Transcript) -> Option<Self> {
+        let background = transcript.background_tasks().count();
         match event {
             SessionEvent::TurnEnded { stop_reason, .. } if stop_reason != "cancelled" => {
-                Some(Self::Finished)
+                Some(Self::Finished { background })
+            }
+            // A turn the agent ran with no prompt ends like any other,
+            // unless the user has started one meanwhile.
+            SessionEvent::BackgroundEnded { id }
+                if transcript.status == Status::Idle
+                    && transcript.background.iter().any(|running| {
+                        running.id == *id && running.kind == BackgroundKind::Turn
+                    }) =>
+            {
+                Some(Self::Finished { background })
             }
             SessionEvent::PermissionRequested { title, .. } => Some(Self::NeedsInput {
                 title: title.clone(),
@@ -257,7 +275,13 @@ impl Alert {
     /// One line for a notification body.
     pub fn summary(&self) -> String {
         match self {
-            Self::Finished => "Finished its turn".to_owned(),
+            Self::Finished { background: 0 } => "Finished its turn".to_owned(),
+            Self::Finished { background: 1 } => {
+                "Ended its turn; 1 background task is still running".to_owned()
+            }
+            Self::Finished { background } => {
+                format!("Ended its turn; {background} background tasks are still running")
+            }
             Self::NeedsInput { title } => format!("Needs permission: {title}"),
             Self::UpdateAvailable { package, latest } => {
                 format!("{package} {latest} is out; update before starting?")
@@ -417,6 +441,22 @@ impl Transcript {
             .find_map(|entries| find(entries, id))
     }
 
+    /// What the agent left running and hears the end of, as against a turn
+    /// of its own ([`Self::working_unprompted`]).
+    pub fn background_tasks(&self) -> impl Iterator<Item = &Background> {
+        self.background
+            .iter()
+            .filter(|running| running.kind == BackgroundKind::Task)
+    }
+
+    /// Whether the agent runs a turn nobody prompted, such as to answer the
+    /// end of a background task: it works, though [`Self::status`] is idle.
+    pub fn working_unprompted(&self) -> bool {
+        self.background
+            .iter()
+            .any(|running| running.kind == BackgroundKind::Turn)
+    }
+
     /// Whether the agent is blocked on a permission request nobody answered.
     pub fn awaiting_permission(&self) -> bool {
         self.entries
@@ -494,6 +534,21 @@ impl Transcript {
                 self.connection = Connection::Reconnecting { attempt };
                 // A failed attempt may have replayed part of the history.
                 self.replay = Some(Vec::new());
+                // The replay, and the relay after it, say what still runs.
+                self.background.clear();
+            }
+            SessionEvent::BackgroundStarted(started) => {
+                match self
+                    .background
+                    .iter_mut()
+                    .find(|running| running.id == started.id)
+                {
+                    Some(running) => *running = started,
+                    None => self.background.push(started),
+                }
+            }
+            SessionEvent::BackgroundEnded { id } => {
+                self.background.retain(|running| running.id != id);
             }
             SessionEvent::TurnRunning => self.status = Status::Busy,
             SessionEvent::Ready {
@@ -663,6 +718,7 @@ impl Transcript {
                 }
                 self.update = None;
                 self.replay = None;
+                self.background.clear();
                 self.unsent = 0;
                 self.connection = Connection::Connected;
                 self.status = Status::Closed { error };

@@ -25,6 +25,13 @@
 //!   session the key is ([`Output::SessionKey`]): a server is started before
 //!   the agent names the session it serves, and this is how it learns it.
 //!
+//! - What a session left running outside its turns is kept, for a session
+//!   between turns to be told from one that has finished: the agent's
+//!   background tasks, which the hub asks the agent to report
+//!   ([`ukai_acp::background_capability`]) and reads as they pass, and the
+//!   flow runs the session waits for ([`Hub::await_flows`]), which it tells
+//!   the attached client itself ([`BACKGROUND`]).
+//!
 //! - A secretary (see "秘書" in `docs/design.md`) reads the sessions through
 //!   [`Hub::sessions`] and [`Hub::transcript`], and sends a prompt with no
 //!   connection of its own ([`Hub::prompt_unattached`],
@@ -37,7 +44,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
-use ukai_acp::{SessionEvent, config_event, turn_end_event, update_event};
+use ukai_acp::{BackgroundKind, SessionEvent, config_event, turn_end_event, update_event};
 use ukai_domain::secretary::{Entry, SessionSummary};
 
 /// A client connection, numbered by the caller.
@@ -49,6 +56,9 @@ pub const UNATTACHED: ConnId = 0;
 
 /// Notification the relay sends about a session's prompt turn.
 pub const TURN_STATE: &str = "_ukai/turn_state";
+
+/// Notification the relay sends about a flow run a session waits for.
+pub const BACKGROUND: &str = ukai_acp::BACKGROUND_METHOD;
 
 /// The environment variable that gives the relay's MCP servers of one
 /// session setup their key; [`Output::SessionKey`] says which session it is.
@@ -117,6 +127,8 @@ struct Session {
     loading: bool,
     /// How the last turn ended.
     stop_reason: Option<String>,
+    /// What the agent says it goes on with outside a prompt turn, by id.
+    background: BTreeMap<String, BackgroundKind>,
 }
 
 impl Session {
@@ -186,6 +198,8 @@ pub struct Hub {
     starting: BTreeMap<u64, String>,
     /// Prompts sent unattached so far, for each to have an id of its own.
     unattached_prompts: u64,
+    /// The flow runs each session started and waits for the end of.
+    flows: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Hub {
@@ -193,7 +207,8 @@ impl Hub {
     /// agent no client capabilities: `fs/*` and terminals would have to reach
     /// a client that may not be there, and an agent's edits belong in the
     /// checkout it works in. What it writes there is read back over HTTP
-    /// instead (see [`crate::reports`]). Sessions are set up in `cwd` with
+    /// instead (see [`crate::reports`]). It does ask to be told of the
+    /// agent's background work, as a client that connects itself does. Sessions are set up in `cwd` with
     /// `mcp_servers` added to the client's.
     pub fn new(cwd: Option<String>, mcp_servers: Vec<Value>) -> (Self, Vec<Output>) {
         let mut hub = Self {
@@ -209,7 +224,8 @@ impl Hub {
                 "protocolVersion": 1,
                 "clientCapabilities": {
                     "fs": { "readTextFile": false, "writeTextFile": false },
-                    "terminal": false
+                    "terminal": false,
+                    "_meta": ukai_acp::background_capability()
                 },
                 "clientInfo": { "name": "ukai-relay", "version": env!("CARGO_PKG_VERSION") }
             }),
@@ -238,10 +254,14 @@ impl Hub {
             .filter(|(_, state)| !state.loading)
             .map(|(id, state)| {
                 let (last_prompt, last_reply) = digest::last_prompt_and_reply(&state.history);
+                let kinds = |kind| state.background.values().filter(|k| **k == kind).count();
+                let flows = self.flows.get(id).map_or(0, BTreeSet::len);
                 SessionSummary {
                     id: id.clone(),
                     title: digest::title(&state.history),
-                    running: state.turn.is_some(),
+                    running: state.turn.is_some() || kinds(BackgroundKind::Turn) > 0,
+                    background: u32::try_from(kinds(BackgroundKind::Task) + flows)
+                        .unwrap_or(u32::MAX),
                     stop_reason: state.stop_reason.clone(),
                     waiting: !state.pending.is_empty(),
                     last_prompt,
@@ -256,6 +276,39 @@ impl Hub {
     pub fn transcript(&self, session: &str, limit: usize) -> Option<Vec<Entry>> {
         let state = self.sessions.get(session).filter(|state| !state.loading)?;
         Some(digest::tail(&state.history, limit))
+    }
+
+    /// The flow runs sessions wait for the end of are now `waits`, each a
+    /// session and its run. The client attached to a session hears of each
+    /// run that joined or left its own.
+    pub fn await_flows(&mut self, waits: &[(String, String)]) -> Vec<Output> {
+        let mut now: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (session, run) in waits {
+            now.entry(session.clone()).or_default().insert(run.clone());
+        }
+        let before = std::mem::replace(&mut self.flows, now);
+        let none = BTreeSet::new();
+        let sessions: BTreeSet<&String> = before.keys().chain(self.flows.keys()).collect();
+        let mut outputs = Vec::new();
+        for session in sessions {
+            let Some(conn) = self.sessions.get(session).and_then(|state| state.attached) else {
+                continue;
+            };
+            let was = before.get(session).unwrap_or(&none);
+            let is = self.flows.get(session).unwrap_or(&none);
+            let ended = was
+                .difference(is)
+                .map(|run| flow_state(session, run, "ended"));
+            let started = is
+                .difference(was)
+                .map(|run| flow_state(session, run, "running"));
+            outputs.extend(
+                ended
+                    .chain(started)
+                    .map(|message| Output::Client(conn, message)),
+            );
+        }
+        outputs
     }
 
     /// Send `text` as a prompt to `session` with no client of its own. The
@@ -556,6 +609,14 @@ impl Hub {
                 turn_state(session, "running", None, None),
             ));
         }
+        // The replay said what the agent left running; the flows are ours.
+        outputs.extend(
+            self.flows
+                .get(session)
+                .into_iter()
+                .flatten()
+                .map(|run| Output::Client(conn, flow_state(session, run, "running"))),
+        );
         let resend: Vec<String> = state.pending.keys().cloned().collect();
         for agent_id in resend {
             outputs.extend(self.send_pending(session, &agent_id, conn));
@@ -639,15 +700,25 @@ impl Hub {
 
     fn agent_notification(&mut self, method: &str, message: Value) -> Vec<Output> {
         let session = session_id(&message);
-        let state = session.as_ref().and_then(|s| self.sessions.get_mut(s));
-        let metered = (method == "session/update")
-            .then(|| {
-                session
-                    .clone()
-                    .zip(message.get("params").and_then(update_event))
-            })
-            .flatten()
+        let event = (method == "session/update")
+            .then(|| message.get("params").and_then(update_event))
+            .flatten();
+        if let Some(state) = session.as_ref().and_then(|s| self.sessions.get_mut(s)) {
+            match &event {
+                Some(SessionEvent::BackgroundStarted(started)) => {
+                    state.background.insert(started.id.clone(), started.kind);
+                }
+                Some(SessionEvent::BackgroundEnded { id }) => {
+                    state.background.remove(id);
+                }
+                _ => {}
+            }
+        }
+        let metered = session
+            .clone()
+            .zip(event)
             .map(|(session, event)| Output::Metered { session, event });
+        let state = session.as_ref().and_then(|s| self.sessions.get_mut(s));
         match state {
             Some(state) => {
                 if method == "session/update" {
@@ -917,6 +988,20 @@ fn turn_state(
         params.insert("usage".to_owned(), usage);
     }
     notification(TURN_STATE, Value::Object(params))
+}
+
+/// What the client attached to `session` is told of the flow `run` it
+/// waits for.
+fn flow_state(session: &str, run: &str, state: &str) -> Value {
+    notification(
+        BACKGROUND,
+        json!({
+            "sessionId": session,
+            "id": format!("flow:{run}"),
+            "title": format!("flow {run}"),
+            "state": state,
+        }),
+    )
 }
 
 mod digest;

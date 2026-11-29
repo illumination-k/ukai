@@ -126,6 +126,12 @@ pub enum SessionEvent {
     },
     /// The agent rejected the prompt; the session is still usable.
     PromptFailed { message: String },
+    /// Work that goes on outside a prompt turn began, or one heard of before
+    /// is named again. A turn that ends while some is left is not all the
+    /// agent has to say.
+    BackgroundStarted(Background),
+    /// The work [`Self::BackgroundStarted`] named `id` is over.
+    BackgroundEnded { id: String },
     /// The agent rejected a [`SessionHandle::steer`]; the turn goes on without it.
     SteerFailed { message: String },
     /// The connection dropped while no turn ran. The session lives on at the
@@ -157,6 +163,26 @@ pub enum RestoreOutcome {
     Unsupported,
     /// The agent does not have the session any more, so a new one was created.
     Missing,
+}
+
+/// Something a session goes on with while no prompt turn of it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Background {
+    /// Tells it apart within the session.
+    pub id: String,
+    /// What it is, for the user: a command, what a flow run is called.
+    pub title: String,
+    pub kind: BackgroundKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundKind {
+    /// Something left running that the agent hears the end of: a command, a
+    /// monitor, a flow run.
+    Task,
+    /// A turn the agent runs with no prompt, such as to answer a task's
+    /// end: it is working, not waiting.
+    Turn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

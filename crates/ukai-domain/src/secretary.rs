@@ -32,6 +32,7 @@ pub struct SessionSummary {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// A turn is running: a prompt's, or one the agent started itself.
     pub running: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
@@ -41,6 +42,10 @@ pub struct SessionSummary {
     pub last_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<String>,
+    /// How much it left running outside its turns and will hear the end
+    /// of: the agent's background tasks, and flow runs it started.
+    #[serde(default)]
+    pub background: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +118,7 @@ mirror!(
         waiting,
         last_prompt,
         last_reply,
+        background,
     }
 );
 

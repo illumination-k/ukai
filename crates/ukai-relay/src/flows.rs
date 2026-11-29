@@ -111,7 +111,10 @@ fn wake_text(run: &str, report: &str) -> String {
 /// the relay does not know anymore is not.
 ///
 /// Answers the count of runs still awaited, going or not yet told of: while
-/// it is not zero the relay has work, though no turn may be running.
+/// it is not zero the relay has work, though no turn may be running. Which
+/// runs those are, and whose, goes to the hub with each change
+/// ([`SessionQuery::Flows`]), for a session that waits to be told from one
+/// that has finished.
 pub fn watch(
     root: PathBuf,
     waits: PathBuf,
@@ -121,23 +124,31 @@ pub fn watch(
     let count = awaited.clone();
     tokio::spawn(async move {
         let mut told: HashSet<Wait> = HashSet::new();
+        let mut known: Vec<(String, String)> = Vec::new();
         loop {
             tokio::time::sleep(WATCH).await;
             let pending: Vec<Wait> = waiting(&waits)
                 .into_iter()
                 .filter(|wait| !told.contains(wait))
                 .collect();
-            let mut left = 0;
+            let mut left = Vec::new();
             for wait in pending {
                 match wake(&root, &wait, &queries).await {
-                    Woken::NotYet => left += 1,
+                    Woken::NotYet => left.push((wait.session, wait.run)),
                     Woken::Done => {
                         told.insert(wait);
                     }
                     Woken::Closed => return,
                 }
             }
-            count.store(left, Ordering::Relaxed);
+            count.store(left.len(), Ordering::Relaxed);
+            left.sort();
+            if left != known {
+                known.clone_from(&left);
+                if queries.send(SessionQuery::Flows(left)).is_err() {
+                    return;
+                }
+            }
         }
     });
     awaited
@@ -366,6 +377,21 @@ mod tests {
         }
     }
 
+    /// The runs the hub is told sessions wait for, as the next query.
+    async fn next_flows(
+        queries: &mut mpsc::UnboundedReceiver<SessionQuery>,
+    ) -> Vec<(String, String)> {
+        let query = tokio::time::timeout(Duration::from_secs(10), queries.recv()).await;
+        match query {
+            Ok(Some(SessionQuery::Flows(waits))) => waits,
+            other => panic!("not the awaited runs: {other:?}"),
+        }
+    }
+
+    fn r1() -> Vec<(String, String)> {
+        vec![("s1".to_owned(), "r1".to_owned())]
+    }
+
     #[tokio::test]
     async fn a_session_is_woken_once_when_its_run_has_ended() {
         let Some((dir, waits)) = awaited(Some(r#"{"status":"done","output":42}"#)) else {
@@ -379,6 +405,8 @@ mod tests {
             .unwrap_or_else(|| panic!("no prompt"));
         assert_eq!(session, "s1");
         let _ = reply.send(Err(PromptRefused::Running));
+        // Still waited for, which the hub hears.
+        assert_eq!(next_flows(&mut queries).await, r1());
         let (_, text, reply) = next_prompt(&mut queries)
             .await
             .unwrap_or_else(|| panic!("no second prompt"));
@@ -390,6 +418,7 @@ mod tests {
         assert_eq!(left.load(Ordering::Relaxed), 1);
         let _ = reply.send(Ok(()));
         // Told: never again, and nothing is left to wait for.
+        assert_eq!(next_flows(&mut queries).await, []);
         let again = tokio::time::timeout(Duration::from_millis(300), queries.recv()).await;
         assert!(again.is_err(), "woken twice");
         assert_eq!(left.load(Ordering::Relaxed), 0);
@@ -402,6 +431,7 @@ mod tests {
         };
         let (tx, mut queries) = mpsc::unbounded_channel();
         let left = watch(dir.path().to_owned(), waits, tx);
+        assert_eq!(next_flows(&mut queries).await, r1());
         let early = tokio::time::timeout(Duration::from_millis(300), queries.recv()).await;
         assert!(early.is_err(), "woken for a run that goes on");
         assert_eq!(left.load(Ordering::Relaxed), 1);
@@ -417,6 +447,7 @@ mod tests {
         );
         // The session is gone: nobody to tell, and nothing to wait for.
         let _ = reply.send(Err(PromptRefused::Unknown));
+        assert_eq!(next_flows(&mut queries).await, []);
         let again = tokio::time::timeout(Duration::from_millis(300), queries.recv()).await;
         assert!(again.is_err(), "asked again for a session that is gone");
         assert_eq!(left.load(Ordering::Relaxed), 0);
