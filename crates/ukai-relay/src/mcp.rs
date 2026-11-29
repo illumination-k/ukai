@@ -447,7 +447,7 @@ pub async fn handle<N: Notes>(
                         + &session.review.as_ref().map(|_| review_instructions(root)).unwrap_or_default()
                         + &session.secretary.as_ref().map(|_| secretary::instructions()).unwrap_or_default()
                         + &session.flows.as_ref().map(flows::instructions).unwrap_or_default()
-                        + &session.researcher.then(|| researcher::instructions(root, notes.is_some())).unwrap_or_default()
+                        + &(if session.researcher { researcher::instructions(root, notes.is_some()) } else { String::new() })
                 }),
             )
         }
