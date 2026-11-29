@@ -6,4 +6,5 @@ ignore = [
   # tests alone use; the service links none of it.
   "RUSTSEC-2023-0071", # rsa
   "RUSTSEC-2026-0387", # crypto-bigint
+  "RUSTSEC-2026-0620", # curve25519-dalek
 ]
