@@ -35,6 +35,7 @@ pub enum Icon {
     Secretary,
     Chart,
     Flow,
+    Power,
 }
 
 impl Icon {
@@ -42,6 +43,7 @@ impl Icon {
     fn paths(self) -> &'static [&'static str] {
         match self {
             Self::Plus => &["M8 3.5v9", "M3.5 8h9"],
+            Self::Power => &["M8 2.5v5", "M4.8 4.8a4.5 4.5 0 1 0 6.4 0"],
             Self::Flow => &[
                 "M2.5 2.5h5v3h-5z",
                 "M8.5 10.5h5v3h-5z",
