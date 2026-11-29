@@ -12,7 +12,11 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use tokio::sync::mpsc;
 
 use super::translate::data_url;
+#[cfg(doc)]
+use super::{STEER_METHOD, SessionHandle, SessionOptions};
 use crate::updates::Update;
+#[cfg(doc)]
+use crate::updates::UpdateCheck;
 
 /// The receiving end of a session's events.
 pub type SessionEvents = mpsc::UnboundedReceiver<SessionEvent>;

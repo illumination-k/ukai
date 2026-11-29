@@ -6,7 +6,7 @@ description: Build and run the ukai desktop app (crates/ukai-app) headless on Li
 # Running the ukai app for a manual check
 
 The app is a Dioxus desktop app in a WebKitGTK web view. Built with plain
-`cargo build` it runs unstyled, because `asset!` files (`main.css`, xterm.js)
+`cargo build` it runs unstyled, because `asset!` files (the stylesheets under `assets/css`, xterm.js)
 are only bundled by `dx`. So build with `dx build` and run the binary from
 its bundle directory. `ui.sh` (next to this file) does all of this.
 
