@@ -13,11 +13,16 @@ use agent_client_protocol::schema::v1::{
     ToolCall, ToolCallUpdate, ToolCallUpdateFields, ToolKind, UnstructuredCommandInput,
     UsageUpdate, WriteTextFileRequest,
 };
-use agent_client_protocol::schema::v1::{PromptRequest, SessionId};
+use agent_client_protocol::schema::v1::{
+    AvailableCommandInput, ContentBlock, ContentChunk, EmbeddedResourceResource, ImageContent,
+    ListSessionsRequest, PromptRequest, SessionConfigOptionValue, SessionId, SessionUpdate,
+    SetSessionConfigOptionRequest,
+};
 use agent_client_protocol::{Channel, ConnectionTo};
 use tempfile::TempDir;
 
 use super::*;
+use crate::updates::Update;
 
 const SESSION: &str = "mock-session";
 /// A session the mock no longer has: loading or resuming it is not found.
