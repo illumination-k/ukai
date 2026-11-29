@@ -158,18 +158,15 @@ fn cut(patch: &str, max: usize) -> String {
     if patch.len() <= max {
         return patch.to_owned();
     }
-    let mut end = max;
-    while !patch.is_char_boundary(end) {
-        end -= 1;
-    }
-    let head = &patch[..end];
+    let end = patch.floor_char_boundary(max);
+    let head = patch.get(..end).unwrap_or_default();
     let at = head
         .rfind("\ndiff --git ")
         .filter(|&at| at > 0)
         .map(|at| at + 1)
         .or_else(|| head.rfind('\n').map(|at| at + 1))
         .unwrap_or(end);
-    patch[..at].to_owned()
+    head.get(..at).unwrap_or(head).to_owned()
 }
 
 /// The commit a diff of `base` starts at, and how to name it.
@@ -395,10 +392,12 @@ fn read_into(mut reader: std::io::PipeReader, tail: &Mutex<Tail>) {
     loop {
         match reader.read(&mut buffer) {
             Ok(0) | Err(_) => break,
-            Ok(read) => tail
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(&buffer[..read]),
+            Ok(read) => {
+                let Some(read) = buffer.get(..read) else {
+                    break;
+                };
+                tail.lock().unwrap_or_else(|e| e.into_inner()).push(read);
+            }
         }
     }
 }

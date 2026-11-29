@@ -78,7 +78,8 @@ impl Item {
 fn short(key: &str) -> &str {
     key.char_indices()
         .nth(8)
-        .map_or(key, |(end, _)| &key[..end])
+        .and_then(|(end, _)| key.get(..end))
+        .unwrap_or(key)
 }
 
 /// Every session of `workspaces` but the secretary's own, waiting ones

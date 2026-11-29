@@ -1291,7 +1291,11 @@ fn steer(
     cx.send_request(UntypedMessage::new(STEER_METHOD, params)?)
         .on_receiving_result(async move |result| {
             match result {
-                Ok(response) if response["outcome"] == "promptRequired" => {
+                Ok(response)
+                    if response
+                        .get("outcome")
+                        .is_some_and(|o| *o == "promptRequired") =>
+                {
                     let _ = late.send(blocks);
                 }
                 Ok(_) => {}

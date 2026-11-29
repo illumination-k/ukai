@@ -19,9 +19,8 @@ pub struct Mention {
 /// What the `@` the draft ends with asks for: the text after an `@` that
 /// starts a word, with no whitespace after it yet.
 pub fn query(draft: &str) -> Option<&str> {
-    let at = draft.rfind('@')?;
-    let before = &draft[..at];
-    let query = &draft[at + 1..];
+    let (before, query) = draft.split_at_checked(draft.rfind('@')?)?;
+    let query = query.strip_prefix('@')?;
     let starts_word = before.chars().next_back().is_none_or(char::is_whitespace);
     (starts_word && !query.contains(char::is_whitespace)).then_some(query)
 }
@@ -39,8 +38,11 @@ pub fn suggestions<'a>(query: &str, files: &'a [String], limit: usize) -> Vec<&'
 
 /// The draft after picking `path` for the `@` it ends with.
 pub fn complete(draft: &str, path: &str) -> String {
-    let at = draft.rfind('@').unwrap_or(draft.len());
-    format!("{}@{path} ", &draft[..at])
+    let before = draft
+        .rfind('@')
+        .and_then(|at| draft.get(..at))
+        .unwrap_or(draft);
+    format!("{before}@{path} ")
 }
 
 /// The mentions `text` still names, each once.
@@ -49,7 +51,9 @@ pub fn named<'a>(text: &str, mentions: &'a [Mention]) -> Vec<&'a Mention> {
     for mention in mentions {
         let written = format!("@{}", mention.path);
         let in_text = text.match_indices(&written).any(|(at, _)| {
-            let after = text[at + written.len()..].chars().next();
+            let after = text
+                .get(at + written.len()..)
+                .and_then(|rest| rest.chars().next());
             after.is_none_or(|c| c.is_whitespace() || ",.;:)!?".contains(c))
         });
         if in_text && !named.iter().any(|m| m.path == mention.path) {

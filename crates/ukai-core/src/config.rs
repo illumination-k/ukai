@@ -31,7 +31,7 @@ const DEFAULT_VALUE: &str = "default";
 pub fn choice_groups(choices: &[ConfigChoice]) -> Vec<(Option<&str>, &[ConfigChoice])> {
     choices
         .chunk_by(|a, b| a.group == b.group)
-        .map(|run| (run[0].group.as_deref(), run))
+        .map(|run| (run.first().and_then(|choice| choice.group.as_deref()), run))
         .collect()
 }
 

@@ -125,15 +125,13 @@ impl Schedules {
 
     /// Add a schedule under `id` (made by the caller, unique), counting from `now`.
     pub fn add(&mut self, id: String, agent: String, spec: ScheduleSpec, now: i64) -> &Schedule {
-        let index = self.list.len();
-        self.list.push(Schedule {
+        self.list.push_mut(Schedule {
             workspace_key: format!("schedule-{id}"),
             id,
             agent,
             spec,
             last_due: now,
-        });
-        &self.list[index]
+        })
     }
 
     /// Replace a schedule's spec. Counting starts again from `now`, so an

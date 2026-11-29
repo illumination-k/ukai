@@ -156,9 +156,9 @@ impl Scheduler {
         let mut state = self.state();
         state.add(id.clone(), agent.to_owned(), spec, now());
         self.save(&id);
-        Ok(state
+        state
             .info(&id)
-            .unwrap_or_else(|| unreachable!("just added")))
+            .ok_or_else(|| vec!["The schedule was not added.".to_owned()])
     }
 
     /// `Ok(None)` when `id` is not one of `agent`'s.
@@ -403,11 +403,17 @@ async fn run_command(
         tokio::select! {
             read = stdout.read(&mut out_buf), if out_open => match read {
                 Ok(0) | Err(_) => out_open = false,
-                Ok(n) => gateway.schedules.append(id, &out.push(&out_buf[..n])),
+                Ok(n) => match out_buf.get(..n) {
+                    Some(read) => gateway.schedules.append(id, &out.push(read)),
+                    None => out_open = false,
+                },
             },
             read = stderr.read(&mut err_buf), if err_open => match read {
                 Ok(0) | Err(_) => err_open = false,
-                Ok(n) => gateway.schedules.append(id, &err.push(&err_buf[..n])),
+                Ok(n) => match err_buf.get(..n) {
+                    Some(read) => gateway.schedules.append(id, &err.push(read)),
+                    None => err_open = false,
+                },
             },
             _ = &mut stop => break true,
         }
@@ -534,7 +540,7 @@ impl Utf8 {
         let mut text = String::new();
         let mut read = 0;
         loop {
-            let error = match std::str::from_utf8(&self.0[read..]) {
+            let error = match std::str::from_utf8(self.0.get(read..).unwrap_or_default()) {
                 Ok(rest) => {
                     text.push_str(rest);
                     read = self.0.len();
@@ -543,7 +549,9 @@ impl Utf8 {
                 Err(error) => error,
             };
             let valid = read + error.valid_up_to();
-            text.push_str(&String::from_utf8_lossy(&self.0[read..valid]));
+            text.push_str(&String::from_utf8_lossy(
+                self.0.get(read..valid).unwrap_or_default(),
+            ));
             read = valid;
             // An incomplete character at the end waits for the next chunk;
             // anything else invalid is replaced.

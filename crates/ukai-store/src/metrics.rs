@@ -106,7 +106,9 @@ impl Metrics {
             }
         }
         let mut content = serde_json::to_value(&turn)?;
-        content["workspace"] = json!(workspace);
+        if let Some(fields) = content.as_object_mut() {
+            fields.insert("workspace".to_owned(), json!(workspace));
+        }
         self.db
             .query("CREATE turn CONTENT $content RETURN NONE")
             .bind(json!({ "content": content }))
@@ -222,10 +224,12 @@ impl Filter<'_> {
 
     /// `more` with the values [`Filter::clause`] names.
     fn bindings(&self, mut more: serde_json::Value) -> serde_json::Value {
-        more["workspace"] = json!(self.workspace);
-        more["sid"] = json!(self.session);
-        more["agent"] = json!(self.agent);
-        more["since"] = json!(self.since_ms);
+        if let Some(fields) = more.as_object_mut() {
+            fields.insert("workspace".to_owned(), json!(self.workspace));
+            fields.insert("sid".to_owned(), json!(self.session));
+            fields.insert("agent".to_owned(), json!(self.agent));
+            fields.insert("since".to_owned(), json!(self.since_ms));
+        }
         more
     }
 }

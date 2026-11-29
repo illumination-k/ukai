@@ -234,7 +234,8 @@ fn ProjectSelect(
     let mut highlighted = use_signal(|| 0usize);
     let current = projects.iter().position(|(id, _, _)| *id == selected);
     let (name, root) = current
-        .map(|at| (projects[at].1.clone(), projects[at].2.clone()))
+        .and_then(|at| projects.get(at))
+        .map(|(_, name, root)| (name.clone(), root.clone()))
         .unwrap_or_default();
     let mut pick = move |id: ProjectId| {
         open.set(false);

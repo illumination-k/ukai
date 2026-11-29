@@ -1,0 +1,4 @@
+# Tests may panic: a failed assertion is how they fail (see the panic lints in
+# Cargo.toml's `[workspace.lints.clippy]`).
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

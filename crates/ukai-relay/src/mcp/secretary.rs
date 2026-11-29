@@ -260,7 +260,12 @@ fn schedule_properties(agent: &Value, prompt: &Value) -> Value {
 }
 
 fn with_id(mut properties: Value) -> Value {
-    properties["id"] = json!({ "type": "string", "description": "The schedule's id, as listed." });
+    if let Some(fields) = properties.as_object_mut() {
+        fields.insert(
+            "id".to_owned(),
+            json!({ "type": "string", "description": "The schedule's id, as listed." }),
+        );
+    }
     properties
 }
 

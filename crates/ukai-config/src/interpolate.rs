@@ -39,17 +39,15 @@ pub fn interpolate(
 ) -> Result<String, InterpolateError> {
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
-    while let Some(dollar) = rest.find('$') {
-        out.push_str(&rest[..dollar]);
-        let after = &rest[dollar + 1..];
+    while let Some((before, after)) = rest.split_once('$') {
+        out.push_str(before);
         if let Some(tail) = after.strip_prefix('$') {
             out.push('$');
             rest = tail;
         } else if let Some(body) = after.strip_prefix('{') {
-            let end = body
-                .find('}')
+            let (reference, tail) = body
+                .split_once('}')
                 .ok_or_else(|| InterpolateError::Unterminated(template.to_owned()))?;
-            let reference = &body[..end];
             let value = if let Some(name) = reference.strip_prefix("env:") {
                 lookup(Source::Env, name)
                     .ok_or_else(|| InterpolateError::MissingEnv(name.to_owned()))?
@@ -60,7 +58,7 @@ pub fn interpolate(
                 return Err(InterpolateError::Unsupported(reference.to_owned()));
             };
             out.push_str(&value);
-            rest = &body[end + 1..];
+            rest = tail;
         } else {
             out.push('$');
             rest = after;

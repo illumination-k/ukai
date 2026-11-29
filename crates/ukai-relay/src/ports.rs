@@ -100,7 +100,10 @@ async fn splice(socket: WebSocket, tcp: TcpStream) {
             match tcp_rx.read(&mut buffer).await {
                 Ok(0) | Err(_) => break,
                 Ok(read) => {
-                    let frame = Message::Binary(buffer[..read].to_vec().into());
+                    let Some(read) = buffer.get(..read) else {
+                        break;
+                    };
+                    let frame = Message::Binary(read.to_vec().into());
                     if ws_tx.send(frame).await.is_err() {
                         return;
                     }

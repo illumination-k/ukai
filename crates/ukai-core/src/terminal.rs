@@ -45,9 +45,10 @@ impl Backlog {
         // never takes much more than it must.
         let window = self.limit / 2;
         let end = (excess + window).min(self.bytes.len());
-        let cut = self.bytes[excess..end]
-            .iter()
-            .position(|byte| *byte == b'\n')
+        let cut = self
+            .bytes
+            .get(excess..end)
+            .and_then(|window| window.iter().position(|byte| *byte == b'\n'))
             .map_or(excess, |at| excess + at + 1);
         self.bytes.drain(..cut);
     }

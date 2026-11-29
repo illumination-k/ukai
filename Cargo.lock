@@ -10164,6 +10164,7 @@ dependencies = [
  "notify-rust",
  "rfd",
  "serde",
+ "tempfile",
  "time",
  "tokio",
  "tracing",

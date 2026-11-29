@@ -157,9 +157,9 @@ impl Building {
 
     fn push_line(&mut self, line: &str) {
         let (kind, text) = match line.chars().next() {
-            Some('+') => (LineKind::Added, &line[1..]),
-            Some('-') => (LineKind::Removed, &line[1..]),
-            Some(' ') => (LineKind::Context, &line[1..]),
+            Some('+') => (LineKind::Added, line.get(1..).unwrap_or_default()),
+            Some('-') => (LineKind::Removed, line.get(1..).unwrap_or_default()),
+            Some(' ') => (LineKind::Context, line.get(1..).unwrap_or_default()),
             // Some tools strip the space off a blank context line.
             None => (LineKind::Context, ""),
             // `\ No newline at end of file`, and anything else.
@@ -420,7 +420,7 @@ index 0000000..e69de29
 
     #[test]
     fn keeps_what_was_read_of_a_patch_cut_short() {
-        let cut = &MODIFIED[..MODIFIED.find("+fn c").unwrap_or(MODIFIED.len())];
+        let cut = MODIFIED.split("+fn c").next().unwrap_or(MODIFIED);
         let files = parse(cut);
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].stats(), (1, 1));

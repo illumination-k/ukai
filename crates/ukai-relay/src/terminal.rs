@@ -117,7 +117,8 @@ async fn serve(socket: WebSocket, shared: Shared, size: Size) {
     let _ = tx.send(Message::Close(None)).await;
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::time::Duration;
 

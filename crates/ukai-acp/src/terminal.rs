@@ -186,7 +186,10 @@ async fn run_local(
             match reader.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(read) => {
-                    if output_tx.send(buffer[..read].to_vec()).is_err() {
+                    let Some(read) = buffer.get(..read) else {
+                        break;
+                    };
+                    if output_tx.send(read.to_vec()).is_err() {
                         break;
                     }
                 }

@@ -223,7 +223,7 @@ impl Store {
                     }
                 }
                 (
-                    String::from_utf8_lossy(&bytes[..whole]).into_owned(),
+                    String::from_utf8_lossy(bytes.get(..whole).unwrap_or(&bytes)).into_owned(),
                     from + whole as u64,
                 )
             }
@@ -252,7 +252,7 @@ impl Store {
 /// How much of `bytes` to pass on: its whole lines, as many as fit
 /// [`MAX_CHUNK`], or one line when the first is longer than that.
 fn whole_lines(bytes: &[u8]) -> usize {
-    let fits = &bytes[..bytes.len().min(MAX_CHUNK)];
+    let fits = bytes.get(..MAX_CHUNK).unwrap_or(bytes);
     match fits.iter().rposition(|byte| *byte == b'\n') {
         Some(end) => end + 1,
         None => bytes

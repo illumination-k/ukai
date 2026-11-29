@@ -105,21 +105,24 @@ pub struct Spread {
 impl Spread {
     pub fn of(values: impl IntoIterator<Item = u64>) -> Self {
         let mut values: Vec<u64> = values.into_iter().collect();
-        if values.is_empty() {
-            return Self::default();
-        }
         values.sort_unstable();
+        let Some(&max) = values.last() else {
+            return Self::default();
+        };
         let count = values.len();
         let total: u64 = values.iter().sum();
         // Nearest rank: the smallest value at least `p` of them do not exceed.
-        let rank = |p: usize| values[(count * p).div_ceil(100).saturating_sub(1)];
+        let rank = |p: usize| {
+            let at = (count * p).div_ceil(100).saturating_sub(1);
+            values.get(at).copied().unwrap_or(max)
+        };
         Self {
             count: count as u64,
             total,
             mean: total / count as u64,
             median: rank(50),
             p90: rank(90),
-            max: values[count - 1],
+            max,
         }
     }
 }

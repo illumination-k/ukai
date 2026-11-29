@@ -251,22 +251,19 @@ fn cut(text: &str) -> String {
     if text.len() <= SHOWN {
         return text.to_owned();
     }
-    let mut end = SHOWN;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n… (cut; the whole is in the file)", &text[..end])
+    let head = text
+        .get(..text.floor_char_boundary(SHOWN))
+        .unwrap_or_default();
+    format!("{head}\n… (cut; the whole is in the file)")
 }
 
 fn tail(text: &str) -> String {
     if text.len() <= SHOWN {
         return text.to_owned();
     }
-    let mut start = text.len() - SHOWN;
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    format!("…\n{}", &text[start..])
+    let start = text.ceil_char_boundary(text.len() - SHOWN);
+    let tail = text.get(start..).unwrap_or_default();
+    format!("…\n{tail}")
 }
 
 /// The outcome of a flow tool in the checkout at `root`, or `None` when

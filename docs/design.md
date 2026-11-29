@@ -831,6 +831,11 @@ herdr（JSON 1 ファイル）と orca（SQLite のドキュメントストア +
     `state.json.broken-<unix秒>` へ退避して空の状態で起動する。
   - 変更から 500ms デバウンスして、一時ファイル → `fsync` → `rename` → ディレクトリ `fsync` で書く。
   - 存在しないプロジェクトを指す pane は読み込み時に空にする。
+- **panic は同じディレクトリの `crash.log` に残す**（アプリの `crash`）。Finder から開いたアプリの stderr は
+  どこにも残らないので、panic hook が既定の hook（stderr）の前に、時刻・スレッド・場所・メッセージ・
+  バックトレースを追記する。1 MiB を超えたら `crash.log.1` に退避してから書く。ukai 自身のコードは panic
+  しない（`[workspace.lints.clippy]` で `panic`・`unreachable`・`indexing_slicing`・`string_slice` などを
+  deny、テストだけ `clippy.toml` で許す）ので、ここに残るのは依存の panic。
 - **会話ログは保存しない。** 再起動後の agent pane は「Resume session」/「New session」を出す。Resume は
   `session/load`（履歴を再送してくれる）→ なければ `session/resume`（履歴なしで継続）→ どちらもなければ新規、
   の順で試し、欠けた分は pane に注記する。エージェントがそのセッションを持っていない（`-32002` resource not
