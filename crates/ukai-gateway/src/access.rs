@@ -296,6 +296,7 @@ mod tests {
     #[case::own_knowledge("/ukai.gateway.v1.WorkspaceKnowledge/Put", true)]
     #[case::own_reports("/ukai.gateway.v1.WorkspaceReports/Publish", true)]
     #[case::own_metrics("/ukai.gateway.v1.WorkspaceMetrics/Record", true)]
+    #[case::own_flow_metrics("/ukai.gateway.v1.WorkspaceMetrics/RecordFlow", true)]
     #[case::secretary("/ukai.gateway.v1.WorkspaceSecretary/PromptSession", true)]
     #[case::persons_knowledge("/ukai.gateway.v1.Knowledge/Approve", false)]
     #[case::schedules("/ukai.gateway.v1.Schedules/Create", false)]

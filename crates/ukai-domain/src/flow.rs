@@ -15,9 +15,11 @@
 //! unknown kind is drawn as a plain step, an event of an unknown type says
 //! nothing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+
+use crate::metrics::{FlowNodeRecord, FlowRunRecord, Tokens};
 
 #[cfg(test)]
 mod tests;
@@ -171,6 +173,22 @@ pub struct RunEvent {
     pub message: Option<String>,
     #[serde(default)]
     pub stopped: Option<bool>,
+    /// When it was written, as RFC 3339.
+    #[serde(default)]
+    pub at: Option<String>,
+    /// With a usage: what each model of the agent's call took, by its name.
+    #[serde(default)]
+    pub models: Option<BTreeMap<String, ModelTokens>>,
+}
+
+/// The tokens one model used in an agent's call.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelTokens {
+    pub input: f64,
+    pub output: f64,
+    pub cache_read: f64,
+    pub cache_creation: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -259,6 +277,13 @@ struct NodeState {
     error: Option<String>,
     /// The last thing its agent said or did, or was sent.
     activity: Option<String>,
+    /// Its runs that ended, summed.
+    total_ms: Option<f64>,
+    retries: u32,
+    /// Whether its agent reported a cost.
+    priced: bool,
+    tokens: Option<ModelTokens>,
+    models: BTreeSet<String>,
 }
 
 impl NodeState {
@@ -273,6 +298,11 @@ impl NodeState {
             attempt: None,
             error: None,
             activity: None,
+            total_ms: None,
+            retries: 0,
+            priced: false,
+            tokens: None,
+            models: BTreeSet::new(),
         }
     }
 
@@ -327,6 +357,9 @@ fn fold(events: &[RunEvent]) -> HashMap<&str, NodeState> {
             EventKind::Skip => state.skipped = true,
             EventKind::End => {
                 state.ms = event.ms;
+                if let Some(ms) = event.ms {
+                    *state.total_ms.get_or_insert(0.0) += ms;
+                }
                 let status = if state.skipped {
                     Status::Skipped
                 } else {
@@ -338,8 +371,22 @@ fn fold(events: &[RunEvent]) -> HashMap<&str, NodeState> {
                 state.error.clone_from(&event.error);
                 state.ended(Status::Failed);
             }
-            EventKind::Retry => state.attempt = event.attempt,
-            EventKind::Usage => state.usd += event.usd.unwrap_or(0.0),
+            EventKind::Retry => {
+                state.attempt = event.attempt;
+                state.retries += 1;
+            }
+            EventKind::Usage => {
+                state.usd += event.usd.unwrap_or(0.0);
+                state.priced |= event.usd.is_some();
+                for (model, used) in event.models.iter().flatten() {
+                    let sum = state.tokens.get_or_insert_with(ModelTokens::default);
+                    sum.input += used.input;
+                    sum.output += used.output;
+                    sum.cache_read += used.cache_read;
+                    sum.cache_creation += used.cache_creation;
+                    state.models.insert(model.clone());
+                }
+            }
             EventKind::Activity => {
                 let text = event.text.as_deref().unwrap_or_default();
                 state.activity = Some(line(&match &event.tool {
@@ -718,6 +765,86 @@ fn collect<'a>(
                 order,
             );
         }
+    }
+}
+
+/// A count or a time as ayaito writes it: a number that may not be whole.
+fn whole(number: f64) -> u64 {
+    if number.is_finite() && number > 0.0 {
+        number.round() as u64
+    } else {
+        0
+    }
+}
+
+/// When `event` was written, in milliseconds since the Unix epoch.
+fn written_ms(event: &RunEvent) -> Option<u64> {
+    use time::format_description::well_known::Rfc3339;
+    let at = time::OffsetDateTime::parse(event.at.as_deref()?, &Rfc3339).ok()?;
+    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
+}
+
+/// What the run `run`, which ended as `outcome`, took: each step of its
+/// graph — code and agents; a group's time is its members' — with what the
+/// events say it took, for the metrics (`crate::metrics`). Steps of one name
+/// are one, as their events are. The session that started the run and the
+/// agent are for the caller to say.
+pub fn measure(run: &str, outcome: RunState, graph: &Graph, events: &[RunEvent]) -> FlowRunRecord {
+    let states = fold(events);
+    let names: HashMap<&str, &str> = graph
+        .nodes
+        .iter()
+        .filter_map(|node| Some((node.id.as_str(), node.name.as_deref()?)))
+        .collect();
+    let mut taken: HashSet<&str> = HashSet::new();
+    let mut nodes = Vec::new();
+    for shown in view(graph, events).nodes {
+        let Some(name) = names.get(shown.id.as_str()).copied() else {
+            continue;
+        };
+        if !shown.kind.is_step() || !taken.insert(name) {
+            continue;
+        }
+        let state = states.get(name);
+        nodes.push(FlowNodeRecord {
+            name: name.to_owned(),
+            kind: shown.kind.name().to_owned(),
+            status: shown.status.name().to_owned(),
+            runs: state.map_or(0, |state| state.runs),
+            retries: state.map_or(0, |state| state.retries),
+            duration_ms: state.and_then(|state| state.total_ms).map(whole),
+            cost: state.filter(|state| state.priced).map(|state| state.usd),
+            tokens: state.and_then(|state| state.tokens).map(|used| Tokens {
+                total: whole(used.input) + whole(used.output),
+                input: whole(used.input),
+                output: whole(used.output),
+                thought: None,
+                cached_read: Some(whole(used.cache_read)),
+                cached_write: Some(whole(used.cache_creation)),
+            }),
+            models: state
+                .map(|state| state.models.iter().cloned().collect())
+                .unwrap_or_default(),
+            error: shown.error,
+        });
+    }
+    let written: Vec<u64> = events.iter().filter_map(written_ms).collect();
+    let started_at_ms = written.iter().copied().min().unwrap_or(0);
+    let ended_at_ms = written.iter().copied().max().unwrap_or(0);
+    let spent: Vec<f64> = events
+        .iter()
+        .filter(|event| event.kind == EventKind::Usage)
+        .filter_map(|event| event.usd)
+        .collect();
+    FlowRunRecord {
+        run: run.to_owned(),
+        session_id: None,
+        agent: None,
+        started_at_ms,
+        outcome: outcome.name().to_owned(),
+        duration_ms: ended_at_ms - started_at_ms,
+        cost: (!spent.is_empty()).then(|| spent.iter().sum()),
+        nodes,
     }
 }
 

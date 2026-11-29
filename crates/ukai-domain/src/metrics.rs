@@ -3,6 +3,11 @@
 //! `docs/design.md`): a [`TurnRecord`] per turn, which `ukai-store` keeps,
 //! and the summaries it answers with. Folding a session's events into
 //! records, and sending and reading them, is `ukai_acp::metrics`'s.
+//!
+//! A turn does not hold what a run of an ayaito flow it started did: the
+//! run's agents are not the session's. Each run that has ended is a
+//! [`FlowRunRecord`] of its own, with what every step of it took
+//! (`crate::flow::measure` reads it from the run's folder).
 
 use serde::{Deserialize, Serialize};
 
@@ -233,8 +238,94 @@ pub struct SlowCall {
     pub session: Option<String>,
 }
 
+/// One run of an ayaito flow that has ended, as its folder tells it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FlowRunRecord {
+    /// The run's id: unique in its workspace.
+    pub run: String,
+    /// The session that started it; `None` when it was started from a shell.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// When its first event was written, in milliseconds since the Unix
+    /// epoch.
+    pub started_at_ms: u64,
+    /// `done`, `stopped`, or `failed`.
+    pub outcome: String,
+    /// From its first event to its last: a run that was resumed counts the
+    /// time between its attempts.
+    pub duration_ms: u64,
+    /// What its agents reported spending, in USD; `None` when none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+    /// The steps of the flow, code and agents, in the graph's order.
+    pub nodes: Vec<FlowNodeRecord>,
+}
+
+/// What one step of a flow took in a run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FlowNodeRecord {
+    pub name: String,
+    /// `agent` or `fn`.
+    pub kind: String,
+    /// `done`, `failed`, `skipped`, `stopped`, `pending`, or `running` when
+    /// the run ended under it.
+    pub status: String,
+    /// How many times it started: more than once in a loop or a forEach.
+    pub runs: u32,
+    pub retries: u32,
+    /// Its runs that ended, summed; `None` when none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// In USD; `None` when its agent reported none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<f64>,
+    /// What its agent's models took, summed; `None` for code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Tokens>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// One step of the flows across their runs, by its name and kind.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FlowStep {
+    pub name: String,
+    pub kind: String,
+    /// How many times it started.
+    pub runs: u64,
+    /// In how many runs of a flow it failed.
+    pub failed: u64,
+    pub retries: u64,
+    /// Of its time in each run of a flow where it ended.
+    pub spread: Spread,
+    /// In USD.
+    pub cost: f64,
+    pub tokens: TokenTotals,
+}
+
+/// Some runs of flows, summed up, with the newest of them as they are.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FlowsSummary {
+    pub runs: u64,
+    /// How many runs ended each way, most first.
+    pub outcomes: Vec<(String, u64)>,
+    pub duration: Spread,
+    /// In USD; `None` when no agent reported one.
+    pub cost: Option<f64>,
+    /// [`TokenTotals::turns`] counts the steps that say.
+    pub tokens: TokenTotals,
+    /// Most time first.
+    pub steps: Vec<FlowStep>,
+    /// Newest first.
+    pub recent: Vec<FlowRunRecord>,
+}
+
 /// What some turns took, as the store sums them up over all of them, with
-/// the newest of them as they are.
+/// the newest of them as they are, and the runs of flows beside them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TurnsSummary {
     pub summary: Summary,
@@ -247,6 +338,8 @@ pub struct TurnsSummary {
     pub slowest: Vec<SlowCall>,
     /// Newest first.
     pub recent: Vec<TurnRecord>,
+    /// The runs of flows in the same workspaces and period.
+    pub flows: FlowsSummary,
 }
 
 /// The wire form of a turn, as `ukai.metrics.v1` carries it.
@@ -256,9 +349,141 @@ pub mod wire {
     use crate::mirror::mirror;
 
     use super::{
-        Context, Group, SlowCall, Split, Spread, Summary, TokenTotals, Tokens, ToolKind,
-        ToolRecord, TurnRecord, TurnsSummary,
+        Context, FlowNodeRecord, FlowRunRecord, FlowStep, FlowsSummary, Group, SlowCall, Split,
+        Spread, Summary, TokenTotals, Tokens, ToolKind, ToolRecord, TurnRecord, TurnsSummary,
     };
+
+    mirror!(
+        Tokens,
+        pb::Tokens {
+            total,
+            input,
+            output,
+            thought,
+            cached_read,
+            cached_write
+        }
+    );
+
+    mirror!(
+        TokenTotals,
+        pb::TokenTotals {
+            turns,
+            input,
+            output,
+            thought,
+            cached_read,
+            cached_write
+        }
+    );
+
+    mirror!(
+        FlowNodeRecord,
+        pb::FlowNode {
+            name,
+            kind,
+            status,
+            runs,
+            retries,
+            duration_ms,
+            cost,
+            tokens: option,
+            models,
+            error
+        }
+    );
+
+    impl From<FlowRunRecord> for pb::FlowRun {
+        fn from(run: FlowRunRecord) -> Self {
+            Self {
+                run: run.run,
+                session: run.session_id,
+                agent: run.agent,
+                started_at_ms: run.started_at_ms,
+                outcome: run.outcome,
+                duration_ms: run.duration_ms,
+                cost: run.cost,
+                nodes: run.nodes.into_iter().map(Into::into).collect(),
+            }
+        }
+    }
+
+    impl From<pb::FlowRun> for FlowRunRecord {
+        fn from(run: pb::FlowRun) -> Self {
+            Self {
+                run: run.run,
+                session_id: run.session.filter(|session| !session.is_empty()),
+                agent: run.agent,
+                started_at_ms: run.started_at_ms,
+                outcome: run.outcome,
+                duration_ms: run.duration_ms,
+                cost: run.cost,
+                nodes: run.nodes.into_iter().map(Into::into).collect(),
+            }
+        }
+    }
+
+    impl From<FlowsSummary> for pb::FlowsSummary {
+        fn from(s: FlowsSummary) -> Self {
+            Self {
+                runs: s.runs,
+                outcomes: s
+                    .outcomes
+                    .into_iter()
+                    .map(|(outcome, count)| pb::Outcome { outcome, count })
+                    .collect(),
+                duration: Some(s.duration.into()),
+                cost: s.cost,
+                tokens: Some(s.tokens.into()),
+                steps: s
+                    .steps
+                    .into_iter()
+                    .map(|step| pb::FlowStep {
+                        name: step.name,
+                        kind: step.kind,
+                        runs: step.runs,
+                        failed: step.failed,
+                        retries: step.retries,
+                        spread: Some(step.spread.into()),
+                        cost: step.cost,
+                        tokens: Some(step.tokens.into()),
+                    })
+                    .collect(),
+                recent: s.recent.into_iter().map(Into::into).collect(),
+            }
+        }
+    }
+
+    impl From<pb::FlowsSummary> for FlowsSummary {
+        fn from(s: pb::FlowsSummary) -> Self {
+            Self {
+                runs: s.runs,
+                outcomes: s
+                    .outcomes
+                    .into_iter()
+                    .map(|o| (o.outcome, o.count))
+                    .collect(),
+                duration: s.duration.unwrap_or_default().into(),
+                cost: s.cost,
+                tokens: s.tokens.unwrap_or_default().into(),
+                steps: s
+                    .steps
+                    .into_iter()
+                    .map(|step| FlowStep {
+                        name: step.name,
+                        kind: step.kind,
+                        runs: step.runs,
+                        failed: step.failed,
+                        retries: step.retries,
+                        spread: step.spread.unwrap_or_default().into(),
+                        cost: step.cost,
+                        tokens: step.tokens.unwrap_or_default().into(),
+                    })
+                    .collect(),
+                recent: s.recent.into_iter().map(Into::into).collect(),
+            }
+        }
+    }
 
     impl From<TurnRecord> for pb::Turn {
         fn from(turn: TurnRecord) -> Self {
@@ -286,14 +511,7 @@ pub mod wire {
                         parent: tool.parent,
                     })
                     .collect(),
-                tokens: turn.tokens.map(|tokens| pb::Tokens {
-                    total: tokens.total,
-                    input: tokens.input,
-                    output: tokens.output,
-                    thought: tokens.thought,
-                    cached_read: tokens.cached_read,
-                    cached_write: tokens.cached_write,
-                }),
+                tokens: turn.tokens.map(Into::into),
                 context: turn.context.map(|context| pb::Context {
                     used: context.used,
                     size: context.size,
@@ -332,14 +550,7 @@ pub mod wire {
                         parent: tool.parent,
                     })
                     .collect(),
-                tokens: turn.tokens.map(|tokens| Tokens {
-                    total: tokens.total,
-                    input: tokens.input,
-                    output: tokens.output,
-                    thought: tokens.thought,
-                    cached_read: tokens.cached_read,
-                    cached_write: tokens.cached_write,
-                }),
+                tokens: turn.tokens.map(Into::into),
                 context: turn.context.map(|context| Context {
                     used: context.used,
                     size: context.size,
@@ -384,14 +595,7 @@ pub mod wire {
                     permission: s.split.permission,
                     other: s.split.other,
                 }),
-                tokens: Some(pb::TokenTotals {
-                    turns: s.tokens.turns,
-                    input: s.tokens.input,
-                    output: s.tokens.output,
-                    thought: s.tokens.thought,
-                    cached_read: s.tokens.cached_read,
-                    cached_write: s.tokens.cached_write,
-                }),
+                tokens: Some(s.tokens.into()),
                 cost: s
                     .cost
                     .map(|(amount, currency)| pb::Cost { amount, currency }),
@@ -402,7 +606,6 @@ pub mod wire {
     impl From<pb::Summary> for Summary {
         fn from(s: pb::Summary) -> Self {
             let split = s.split.unwrap_or_default();
-            let tokens = s.tokens.unwrap_or_default();
             Self {
                 turns: s.turns,
                 sessions: s.sessions,
@@ -421,14 +624,7 @@ pub mod wire {
                     permission: split.permission,
                     other: split.other,
                 },
-                tokens: TokenTotals {
-                    turns: tokens.turns,
-                    input: tokens.input,
-                    output: tokens.output,
-                    thought: tokens.thought,
-                    cached_read: tokens.cached_read,
-                    cached_write: tokens.cached_write,
-                },
+                tokens: s.tokens.unwrap_or_default().into(),
                 // An empty currency: more than one, so no sum.
                 cost: s
                     .cost
@@ -483,6 +679,7 @@ pub mod wire {
                     })
                     .collect(),
                 recent: s.recent.into_iter().map(Into::into).collect(),
+                flows: Some(s.flows.into()),
             }
         }
     }
@@ -514,6 +711,7 @@ pub mod wire {
                     })
                     .collect(),
                 recent: s.recent.into_iter().map(Into::into).collect(),
+                flows: s.flows.unwrap_or_default().into(),
             }
         }
     }
@@ -534,5 +732,66 @@ mod tests {
     )]
     fn spreads_durations(#[case] values: &[u64], #[case] expected: Spread) {
         assert_eq!(Spread::of(values.iter().copied()), expected);
+    }
+
+    #[test]
+    fn a_run_of_a_flow_crosses_the_wire_unchanged() {
+        let run = FlowRunRecord {
+            run: "weekly-1".into(),
+            session_id: Some("s1".into()),
+            agent: Some("claude".into()),
+            started_at_ms: 100,
+            outcome: "failed".into(),
+            duration_ms: 75_500,
+            cost: Some(0.75),
+            nodes: vec![FlowNodeRecord {
+                name: "fix".into(),
+                kind: "agent".into(),
+                status: "failed".into(),
+                runs: 2,
+                retries: 1,
+                duration_ms: Some(71_000),
+                cost: Some(0.75),
+                tokens: Some(Tokens {
+                    total: 148,
+                    input: 106,
+                    output: 42,
+                    thought: None,
+                    cached_read: Some(900),
+                    cached_write: Some(10),
+                }),
+                models: vec!["opus".into()],
+                error: Some("no token".into()),
+            }],
+        };
+        let wire: ukai_proto::metrics::v1::FlowRun = run.clone().into();
+        assert_eq!(FlowRunRecord::from(wire), run);
+        let summary = FlowsSummary {
+            runs: 1,
+            outcomes: vec![("failed".into(), 1)],
+            duration: Spread::of([75_500]),
+            cost: Some(0.75),
+            tokens: TokenTotals {
+                turns: 1,
+                input: 106,
+                output: 42,
+                thought: 0,
+                cached_read: 900,
+                cached_write: 10,
+            },
+            steps: vec![FlowStep {
+                name: "fix".into(),
+                kind: "agent".into(),
+                runs: 2,
+                failed: 1,
+                retries: 1,
+                spread: Spread::of([71_000]),
+                cost: 0.75,
+                tokens: TokenTotals::default(),
+            }],
+            recent: vec![run],
+        };
+        let wire: ukai_proto::metrics::v1::FlowsSummary = summary.clone().into();
+        assert_eq!(FlowsSummary::from(wire), summary);
     }
 }

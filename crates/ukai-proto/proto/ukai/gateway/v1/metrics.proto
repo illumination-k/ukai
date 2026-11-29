@@ -53,6 +53,12 @@ message ListTurnsRequest {
 // store, or cannot reach it now.
 service WorkspaceMetrics {
   rpc Record(WorkspaceRecordRequest) returns (ukai.metrics.v1.RecordResponse);
+  // A run of a flow in the pod's checkout, once it has ended.
+  rpc RecordFlow(WorkspaceRecordFlowRequest) returns (ukai.metrics.v1.RecordResponse);
+}
+
+message WorkspaceRecordFlowRequest {
+  ukai.metrics.v1.FlowRun run = 1;
 }
 
 message WorkspaceRecordRequest {

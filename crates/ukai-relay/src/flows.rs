@@ -17,6 +17,12 @@
 //! the MCP server cannot start a turn, and a run outlives the turn that
 //! started it, so without this the result would wait for the user to ask.
 //!
+//! And it measures the runs ([`meter`]): once one has ended, whoever
+//! started it — `run_flow`, or `ayaito run` in a shell — what each of its
+//! steps took goes to the gateway, beside the turns' metrics. A turn's own
+//! record holds nothing of the run it started, whose agents are not the
+//! session's.
+//!
 //! What is wrong with a request — no such run, a node that is not running —
 //! is 422 with the reason as the body. All want the relay's token, like
 //! everything but `/health`.
@@ -31,7 +37,7 @@ use tokio::sync::{mpsc, oneshot};
 use ukai_domain::flow::RunState;
 
 use crate::hub::PromptRefused;
-use crate::mcp::flows::{Wait, report, waiting};
+use crate::mcp::flows::{Wait, report, starters, waiting};
 use crate::sessions::Query as SessionQuery;
 
 use axum::extract::{Path as UrlPath, Query, State};
@@ -41,6 +47,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use ukai_acp::flows::{FlowError, Store, blocking};
 use ukai_domain::flow::{FLOWS_PATH, Order, ReadQuery};
+use ukai_domain::metrics::FlowRunRecord;
 
 /// `GET /flows`, and `GET` and `POST /flows/{run}`, for the checkout at
 /// `root`.
@@ -186,6 +193,117 @@ async fn wake(root: &Path, wait: &Wait, queries: &mpsc::UnboundedSender<SessionQ
             Woken::Done
         }
         Err(_) => Woken::Closed,
+    }
+}
+
+/// How often the checkout's runs are looked at for ones to measure, and how
+/// long at most after the gateway did not take one.
+const METER: Duration = Duration::from_millis(if cfg!(test) { 30 } else { 15_000 });
+const METER_MAX: Duration = Duration::from_secs(600);
+
+/// Where the relay notes, in a run's folder, which end of the run it has
+/// sent the gateway: the time the run last wrote something. A run that is
+/// resumed ends again, later, and is sent again.
+const METERED_FILE: &str = "ukai-metered";
+
+/// What became of a run's record at the gateway.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    /// It was kept, or refused for what it is: sending it again changes
+    /// nothing.
+    Settled,
+    /// The gateway did not take it now: it is sent again later.
+    Later,
+}
+
+/// Measures the runs of the checkout at `root`: every run that has ended,
+/// and was not sent since, is read from its folder and handed to `send`
+/// (the gateway's metrics), with the session that started it when `waits`
+/// (the MCP servers' record of `run_flow`) knows. A run that ended while no
+/// relay ran is sent by the next one.
+pub fn meter<F, Fut>(root: PathBuf, waits: PathBuf, send: F)
+where
+    F: Fn(FlowRunRecord) -> Fut + Send + 'static,
+    Fut: Future<Output = Sent> + Send,
+{
+    tokio::spawn(async move {
+        let mut wait = METER;
+        loop {
+            tokio::time::sleep(wait).await;
+            wait = METER;
+            let store = Store::of(&root).await;
+            let ended = match blocking(move || Ok(unmetered(&store))).await {
+                Ok(ended) => ended,
+                Err(error) => {
+                    tracing::warn!(%error, "cannot look for flows' runs to measure");
+                    continue;
+                }
+            };
+            let started = starters(&waits);
+            for (mut record, note, at) in ended {
+                record.session_id = started.get(&record.run).cloned();
+                let run = record.run.clone();
+                match send(record).await {
+                    Sent::Settled => {
+                        if let Err(error) = std::fs::write(&note, at.to_string()) {
+                            tracing::warn!(%run, %error, "cannot note that a flow's run was measured");
+                        }
+                    }
+                    Sent::Later => {
+                        // The gateway keeps no store, or is away: no use in
+                        // trying the others now.
+                        wait = (wait * 4).min(METER_MAX);
+                        break;
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// The runs in `store` that have ended and were not sent since: what each
+/// took, where to note that it was sent, and the time to note.
+fn unmetered(store: &Store) -> Vec<(FlowRunRecord, PathBuf, u64)> {
+    let mut ended = Vec::new();
+    for run in store.list().runs {
+        if run.state == RunState::Running {
+            continue;
+        }
+        let Ok(folder) = store.folder(&run.id) else {
+            continue;
+        };
+        let note = folder.join(METERED_FILE);
+        let noted = std::fs::read_to_string(&note).unwrap_or_default();
+        if noted.trim() == run.at.to_string() {
+            continue;
+        }
+        match store.measure(&run.id) {
+            Ok(Some(record)) => ended.push((record, note, run.at)),
+            // It was started again in the meantime.
+            Ok(None) => {}
+            Err(error) => tracing::warn!(run = %run.id, %error, "cannot measure a flow's run"),
+        }
+    }
+    ended
+}
+
+/// Sends a run's record to the gateway at `endpoint`.
+pub async fn send(endpoint: &ukai_acp::metrics::MetricsEndpoint, record: FlowRunRecord) -> Sent {
+    use ukai_acp::metrics::RecordError;
+    let run = record.run.clone();
+    match endpoint.record_flow(record).await {
+        Ok(()) => {
+            tracing::debug!(%run, "a flow's run measured");
+            Sent::Settled
+        }
+        Err(RecordError::Refused(problems)) => {
+            tracing::warn!(%run, ?problems, "the gateway refused a flow's run's metrics");
+            Sent::Settled
+        }
+        Err(error) => {
+            tracing::debug!(%run, %error, "cannot record a flow's run's metrics now");
+            Sent::Later
+        }
     }
 }
 
@@ -393,6 +511,115 @@ mod tests {
         let again = tokio::time::timeout(Duration::from_millis(300), queries.recv()).await;
         assert!(again.is_err(), "woken twice");
         assert_eq!(left.load(Ordering::Relaxed), 0);
+    }
+
+    const STEP_GRAPH: &str =
+        r#"{"nodes":[{"id":"n1","kind":"agent","label":"fix","name":"fix"}],"edges":[]}"#;
+
+    /// Has the run `r1` of `dir` do a step, as ayaito records it.
+    fn step(dir: &Path) {
+        let run = dir.join(".git").join("ayaito-runs").join("r1");
+        std::fs::write(run.join("graph.json"), STEP_GRAPH)
+            .unwrap_or_else(|e| panic!("the graph: {e:?}"));
+        std::fs::write(
+            run.join("events.jsonl"),
+            concat!(
+                r#"{"type":"start","node":"fix","at":"2026-01-02T03:04:05.000Z"}"#,
+                "\n",
+                r#"{"type":"usage","node":"fix","at":"2026-01-02T03:04:07.000Z","usd":0.5,"models":{}}"#,
+                "\n",
+                r#"{"type":"end","node":"fix","at":"2026-01-02T03:04:07.000Z","ms":2000}"#,
+                "\n",
+            ),
+        )
+        .unwrap_or_else(|e| panic!("the events: {e:?}"));
+    }
+
+    /// Measures the runs of `dir`, answering each record as `answers` say in
+    /// turn (then that it is settled), and passes the records on.
+    fn metered(
+        dir: &Path,
+        waits: PathBuf,
+        answers: Vec<Sent>,
+    ) -> mpsc::UnboundedReceiver<FlowRunRecord> {
+        let (tx, records) = mpsc::unbounded_channel();
+        let answers = Arc::new(std::sync::Mutex::new(answers.into_iter()));
+        meter(dir.to_owned(), waits, move |record| {
+            let _ = tx.send(record);
+            let answer = answers.lock().ok().and_then(|mut answers| answers.next());
+            async move { answer.unwrap_or(Sent::Settled) }
+        });
+        records
+    }
+
+    async fn next_record(
+        records: &mut mpsc::UnboundedReceiver<FlowRunRecord>,
+        within: Duration,
+    ) -> Option<FlowRunRecord> {
+        tokio::time::timeout(within, records.recv())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    #[tokio::test]
+    async fn a_run_that_has_ended_is_measured_once_for_each_end() {
+        let Some((dir, waits)) = awaited(Some(r#"{"status":"done"}"#)) else {
+            return;
+        };
+        step(dir.path());
+        let mut records = metered(dir.path(), waits, Vec::new());
+        let record = next_record(&mut records, Duration::from_secs(10))
+            .await
+            .unwrap_or_else(|| panic!("no record"));
+        assert_eq!(record.run, "r1");
+        assert_eq!(record.session_id.as_deref(), Some("s1"));
+        assert_eq!(
+            (record.outcome.as_str(), record.duration_ms, record.cost),
+            ("done", 2_000, Some(0.5))
+        );
+        assert_eq!(record.nodes.len(), 1);
+        assert_eq!(record.nodes[0].duration_ms, Some(2_000));
+        let again = next_record(&mut records, Duration::from_millis(300)).await;
+        assert_eq!(again, None, "measured twice");
+        // Resumed, it ends again: that end is measured too.
+        let result = dir.path().join(".git/ayaito-runs/r1/result.json");
+        std::fs::write(result, r#"{"status":"failed","error":"boom"}"#)
+            .unwrap_or_else(|e| panic!("the result: {e:?}"));
+        let record = next_record(&mut records, Duration::from_secs(10))
+            .await
+            .unwrap_or_else(|| panic!("no second record"));
+        assert_eq!(record.outcome, "failed");
+    }
+
+    #[tokio::test]
+    async fn a_run_is_measured_when_it_ends_and_again_if_the_gateway_was_away() {
+        let Some((dir, _)) = awaited(None) else {
+            return;
+        };
+        step(dir.path());
+        // Nobody recorded who started it: a run from a shell.
+        let waits = dir.path().join("none.jsonl");
+        let mut records = metered(dir.path(), waits, vec![Sent::Later]);
+        let early = next_record(&mut records, Duration::from_millis(300)).await;
+        assert_eq!(early, None, "measured while it goes on");
+        let result = dir.path().join(".git/ayaito-runs/r1/result.json");
+        std::fs::write(result, r#"{"status":"stopped"}"#)
+            .unwrap_or_else(|e| panic!("the result: {e:?}"));
+        let first = next_record(&mut records, Duration::from_secs(10))
+            .await
+            .unwrap_or_else(|| panic!("no record"));
+        assert_eq!(
+            (first.outcome.as_str(), &first.session_id),
+            ("stopped", &None)
+        );
+        // The gateway did not take it: sent again, and then no more.
+        let second = next_record(&mut records, Duration::from_secs(10))
+            .await
+            .unwrap_or_else(|| panic!("not sent again"));
+        assert_eq!(second, first);
+        let again = next_record(&mut records, Duration::from_millis(500)).await;
+        assert_eq!(again, None, "sent again though it was kept");
     }
 
     #[tokio::test]

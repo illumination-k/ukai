@@ -9,6 +9,11 @@
 //! and can be queried for whatever needs improving (`SELECT
 //! math::mean(duration_ms) FROM turn GROUP BY agent`, tools by kind, …).
 //!
+//! Table `flow_run` holds one record per run of an ayaito flow in a
+//! workspace's checkout, with what each of its steps took, as the relay read
+//! it from the run's folder once it had ended. Its id is the workspace and
+//! the run, so a run that is resumed and ends again replaces its record.
+//!
 //! [`Metrics::summarize`] sums up every turn a filter lets through, however
 //! many: SurrealQL picks out each turn's numbers (not its tool titles) and
 //! the tool calls' kinds and times, and the store groups them and takes the
@@ -25,8 +30,8 @@ use surrealdb::engine::any::Any;
 use tokio::sync::OnceCell;
 use tonic::{Request, Response, Status};
 use ukai_domain::metrics::{
-    Group, SlowCall, Split, Spread, Summary, TokenTotals, Tokens, ToolKind, ToolRecord, TurnRecord,
-    TurnsSummary,
+    FlowRunRecord, FlowStep, FlowsSummary, Group, SlowCall, Split, Spread, Summary, TokenTotals,
+    Tokens, ToolKind, ToolRecord, TurnRecord, TurnsSummary,
 };
 use ukai_proto::metrics::v1 as pb;
 
@@ -40,6 +45,8 @@ const SCHEMA: &str = "
 DEFINE TABLE IF NOT EXISTS turn SCHEMALESS;
 DEFINE INDEX IF NOT EXISTS turn_workspace ON turn FIELDS workspace, started_at_ms;
 DEFINE INDEX IF NOT EXISTS turn_session ON turn FIELDS session_id;
+DEFINE TABLE IF NOT EXISTS flow_run SCHEMALESS;
+DEFINE INDEX IF NOT EXISTS flow_run_workspace ON flow_run FIELDS workspace, started_at_ms;
 ";
 
 /// The most turns [`Metrics::list`] returns, and what a request for 0 gets.
@@ -52,8 +59,16 @@ pub const RECENT_DEFAULT: u32 = 50;
 pub const SLOWEST: usize = 10;
 /// A turn with more tool calls than this is refused.
 pub const TOOLS_MAX: usize = 10_000;
-/// The longest tool title kept, in characters; longer ones are cut.
+/// The longest tool title, or step's error, kept, in characters; longer
+/// ones are cut.
 pub const TITLE_MAX: usize = 1000;
+/// A run of a flow with more steps than this is refused.
+pub const NODES_MAX: usize = 1000;
+/// The longest id of a run, or name of a step, kept.
+pub const NAME_MAX: usize = 256;
+/// How many steps of the flows [`Metrics::summarize`] returns, those that
+/// took the most time.
+pub const STEPS_MAX: usize = 100;
 
 #[derive(Debug, thiserror::Error)]
 pub enum MetricsError {
@@ -81,6 +96,38 @@ pub fn problems(turn: &TurnRecord) -> Vec<String> {
         ));
     }
     problems
+}
+
+/// Every reason `run` cannot be kept.
+pub fn flow_problems(run: &FlowRunRecord) -> Vec<String> {
+    let mut problems = Vec::new();
+    if run.run.is_empty() {
+        problems.push("the run has no id".to_owned());
+    }
+    if run.run.chars().count() > NAME_MAX {
+        problems.push(format!("the run's id is longer than {NAME_MAX} characters"));
+    }
+    if run.outcome.is_empty() {
+        problems.push("the run has no outcome".to_owned());
+    }
+    if run.nodes.len() > NODES_MAX {
+        problems.push(format!(
+            "the run has {} steps, more than {NODES_MAX}",
+            run.nodes.len()
+        ));
+    }
+    let nameless = run.nodes.iter().filter(|node| node.name.is_empty()).count();
+    if nameless > 0 {
+        problems.push(format!("{nameless} of the run's steps have no name"));
+    }
+    problems
+}
+
+/// `text`, cut to `max` characters.
+fn cut(text: &mut String, max: usize) {
+    if let Some((end, _)) = text.char_indices().nth(max) {
+        text.truncate(end);
+    }
 }
 
 /// The turns, by workspace.
@@ -112,6 +159,37 @@ impl Metrics {
         self.db
             .query("CREATE turn CONTENT $content RETURN NONE")
             .bind(json!({ "content": content }))
+            .await?
+            .check()?;
+        Ok(())
+    }
+
+    /// Keep `run` of a flow in `workspace`, in place of what was kept of
+    /// that run before, refusing what is wrong with it.
+    pub async fn record_flow(
+        &self,
+        workspace: &str,
+        mut run: FlowRunRecord,
+    ) -> Result<(), MetricsError> {
+        let problems = flow_problems(&run);
+        if !problems.is_empty() {
+            return Err(MetricsError::Refused(problems));
+        }
+        for node in &mut run.nodes {
+            cut(&mut node.name, NAME_MAX);
+            if let Some(error) = &mut node.error {
+                cut(error, TITLE_MAX);
+            }
+        }
+        let mut content = serde_json::to_value(&run)?;
+        if let Some(fields) = content.as_object_mut() {
+            fields.insert("workspace".to_owned(), json!(workspace));
+        }
+        self.db
+            .query(
+                "UPSERT type::record('flow_run', [$workspace, $run]) CONTENT $content RETURN NONE",
+            )
+            .bind(json!({ "workspace": workspace, "run": run.run, "content": content }))
             .await?
             .check()?;
         Ok(())
@@ -172,7 +250,9 @@ impl Metrics {
                  math::max(tools[WHERE duration_ms != NONE].duration_ms) AS longest \
                  FROM turn {filtered} ORDER BY longest DESC LIMIT $slowest;
                  SELECT * OMIT id, workspace FROM turn {filtered} \
-                 ORDER BY started_at_ms DESC LIMIT $recent;"
+                 ORDER BY started_at_ms DESC LIMIT $recent;
+                 SELECT * OMIT id, workspace FROM flow_run {filtered} \
+                 ORDER BY started_at_ms DESC;"
             ))
             .bind(filter.bindings(json!({ "slowest": SLOWEST, "recent": recent })))
             .await?
@@ -180,14 +260,16 @@ impl Metrics {
         let turns: Vec<TurnRow> = read(response.take(0)?)?;
         let calls: Vec<CallRow> = read(response.take(1)?)?;
         let slow: Vec<SlowTurnRow> = read(response.take(2)?)?;
-        let recent: Vec<TurnRecord> = read(response.take(3)?)?;
+        let newest: Vec<TurnRecord> = read(response.take(3)?)?;
+        let runs: Vec<FlowRunRecord> = read(response.take(4)?)?;
         Ok(TurnsSummary {
             summary: summary_of(&turns.iter().collect::<Vec<_>>()),
             agents: groups(&turns, |row| row.agent.as_deref()),
             models: groups(&turns, |row| row.model.as_deref()),
             tools: tool_kinds(calls),
             slowest: slowest(slow),
-            recent,
+            recent: newest,
+            flows: flows_of(runs, recent as usize),
         })
     }
 }
@@ -413,6 +495,85 @@ fn slowest(turns: Vec<SlowTurnRow>) -> Vec<SlowCall> {
     calls
 }
 
+/// `runs` of flows, newest first, summed up, with the `recent` newest as
+/// they are and the [`STEPS_MAX`] steps that took the most time.
+fn flows_of(runs: Vec<FlowRunRecord>, recent: usize) -> FlowsSummary {
+    #[derive(Default)]
+    struct Step {
+        runs: u64,
+        failed: u64,
+        retries: u64,
+        durations: Vec<u64>,
+        cost: f64,
+        tokens: TokenTotals,
+    }
+    let mut outcomes: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut steps: BTreeMap<(&str, &str), Step> = BTreeMap::new();
+    for run in &runs {
+        *outcomes.entry(&run.outcome).or_default() += 1;
+        for node in &run.nodes {
+            let step = steps.entry((&node.name, &node.kind)).or_default();
+            step.runs += u64::from(node.runs);
+            step.failed += u64::from(node.status == "failed");
+            step.retries += u64::from(node.retries);
+            step.durations.extend(node.duration_ms);
+            step.cost += node.cost.unwrap_or(0.0);
+            if let Some(used) = node.tokens {
+                step.tokens.turns += 1;
+                step.tokens.input += used.input;
+                step.tokens.output += used.output;
+                step.tokens.thought += used.thought.unwrap_or(0);
+                step.tokens.cached_read += used.cached_read.unwrap_or(0);
+                step.tokens.cached_write += used.cached_write.unwrap_or(0);
+            }
+        }
+    }
+    let mut tokens = TokenTotals::default();
+    for step in steps.values() {
+        tokens.turns += step.tokens.turns;
+        tokens.input += step.tokens.input;
+        tokens.output += step.tokens.output;
+        tokens.thought += step.tokens.thought;
+        tokens.cached_read += step.tokens.cached_read;
+        tokens.cached_write += step.tokens.cached_write;
+    }
+    let mut steps: Vec<FlowStep> = steps
+        .into_iter()
+        .map(|((name, kind), step)| FlowStep {
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            runs: step.runs,
+            failed: step.failed,
+            retries: step.retries,
+            spread: Spread::of(step.durations),
+            cost: step.cost,
+            tokens: step.tokens,
+        })
+        .collect();
+    steps.sort_by(|a, b| {
+        b.spread
+            .total
+            .cmp(&a.spread.total)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    steps.truncate(STEPS_MAX);
+    let mut outcomes: Vec<(String, u64)> = outcomes
+        .into_iter()
+        .map(|(outcome, count)| (outcome.to_owned(), count))
+        .collect();
+    outcomes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let costs: Vec<f64> = runs.iter().filter_map(|run| run.cost).collect();
+    FlowsSummary {
+        runs: runs.len() as u64,
+        outcomes,
+        duration: Spread::of(runs.iter().map(|run| run.duration_ms)),
+        cost: (!costs.is_empty()).then(|| costs.iter().sum()),
+        tokens,
+        steps,
+        recent: runs.into_iter().take(recent).collect(),
+    }
+}
+
 /// `ukai.metrics.v1.MetricsStore`, behind the token only the gateway holds
 /// (the interceptor is [`crate::knowledge::service::authorize`]).
 pub struct Service {
@@ -447,6 +608,23 @@ impl pb::metrics_store_server::MetricsStore for Service {
             .turn
             .ok_or_else(|| Status::invalid_argument("the request records no turn"))?;
         let problems = match self.store()?.record(workspace, turn.into()).await {
+            Ok(()) => Vec::new(),
+            Err(MetricsError::Refused(problems)) => problems,
+            Err(error) => return Err(failed(error)),
+        };
+        Ok(Response::new(pb::RecordResponse { problems }))
+    }
+
+    async fn record_flow(
+        &self,
+        request: Request<pb::RecordFlowRequest>,
+    ) -> Result<Response<pb::RecordResponse>, Status> {
+        let request = request.into_inner();
+        let workspace = workspace(&request.workspace)?;
+        let run = request
+            .run
+            .ok_or_else(|| Status::invalid_argument("the request records no run"))?;
+        let problems = match self.store()?.record_flow(workspace, run.into()).await {
             Ok(()) => Vec::new(),
             Err(MetricsError::Refused(problems)) => problems,
             Err(error) => return Err(failed(error)),
@@ -502,7 +680,7 @@ mod tests {
     use pb::metrics_store_server::MetricsStore;
     use rstest::rstest;
     use tonic::Code;
-    use ukai_domain::metrics::Context;
+    use ukai_domain::metrics::{Context, FlowNodeRecord};
 
     use super::*;
 
@@ -892,6 +1070,191 @@ mod tests {
         let listed = store.list(&Filter::default(), 0).await?;
         assert_eq!(listed[0].tools[0].title.chars().count(), TITLE_MAX);
         Ok(())
+    }
+
+    fn step(name: &str, kind: &str, status: &str, duration_ms: Option<u64>) -> FlowNodeRecord {
+        FlowNodeRecord {
+            name: name.into(),
+            kind: kind.into(),
+            status: status.into(),
+            runs: 1,
+            retries: 0,
+            duration_ms,
+            cost: None,
+            tokens: None,
+            models: Vec::new(),
+            error: None,
+        }
+    }
+
+    fn flow(run: &str, started_at_ms: u64, nodes: Vec<FlowNodeRecord>) -> FlowRunRecord {
+        FlowRunRecord {
+            run: run.into(),
+            session_id: Some("s1".into()),
+            agent: Some("claude".into()),
+            started_at_ms,
+            outcome: "done".into(),
+            duration_ms: 1_000,
+            cost: None,
+            nodes,
+        }
+    }
+
+    #[tokio::test]
+    async fn sums_up_the_runs_of_flows_step_by_step() -> Result<(), MetricsError> {
+        let store = store().await;
+        let fix = FlowNodeRecord {
+            runs: 2,
+            retries: 1,
+            cost: Some(0.75),
+            tokens: Some(Tokens {
+                total: 150,
+                input: 100,
+                output: 50,
+                thought: None,
+                cached_read: Some(900),
+                cached_write: Some(10),
+            }),
+            models: vec!["opus".into()],
+            ..step("fix", "agent", "done", Some(60_000))
+        };
+        let first = FlowRunRecord {
+            cost: Some(0.75),
+            duration_ms: 70_000,
+            ..flow(
+                "a",
+                100,
+                vec![step("test", "fn", "done", Some(5_000)), fix.clone()],
+            )
+        };
+        let failed = FlowNodeRecord {
+            error: Some("x".repeat(TITLE_MAX + 5)),
+            ..step("test", "fn", "failed", None)
+        };
+        let second = FlowRunRecord {
+            outcome: "failed".into(),
+            session_id: None,
+            cost: Some(0.25),
+            duration_ms: 30_000,
+            ..flow(
+                "b",
+                300,
+                vec![
+                    failed,
+                    FlowNodeRecord {
+                        cost: Some(0.25),
+                        runs: 1,
+                        retries: 0,
+                        tokens: None,
+                        ..step("fix", "agent", "done", Some(20_000))
+                    },
+                ],
+            )
+        };
+        store.record_flow("w1", first.clone()).await?;
+        store.record_flow("w1", second).await?;
+        store.record_flow("w2", flow("a", 200, Vec::new())).await?;
+        let of = |workspace| Filter {
+            workspace: Some(workspace),
+            ..Filter::default()
+        };
+        let flows = store.summarize(&of("w1"), 1).await?.flows;
+        assert_eq!(flows.runs, 2);
+        assert_eq!(
+            flows.outcomes,
+            [("done".to_owned(), 1), ("failed".to_owned(), 1)]
+        );
+        assert_eq!(
+            (flows.duration.median, flows.duration.max),
+            (30_000, 70_000)
+        );
+        assert_eq!(flows.cost, Some(1.0));
+        assert_eq!((flows.tokens.turns, flows.tokens.input), (1, 100));
+        let steps: Vec<(&str, &str, u64, u64, u64, u64)> = flows
+            .steps
+            .iter()
+            .map(|s| {
+                (
+                    s.name.as_str(),
+                    s.kind.as_str(),
+                    s.runs,
+                    s.failed,
+                    s.retries,
+                    s.spread.total,
+                )
+            })
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                ("fix", "agent", 3, 0, 1, 80_000),
+                ("test", "fn", 2, 1, 0, 5_000)
+            ]
+        );
+        assert_eq!(flows.steps[0].cost, 1.0);
+        assert_eq!(flows.steps[0].tokens.cached_read, 900);
+        // The newest only, as it was kept: without a session, its error cut.
+        assert_eq!(flows.recent.len(), 1);
+        assert_eq!(flows.recent[0].run, "b");
+        assert_eq!(flows.recent[0].session_id, None);
+        assert_eq!(
+            flows.recent[0].nodes[0]
+                .error
+                .as_ref()
+                .map(|error| error.chars().count()),
+            Some(TITLE_MAX)
+        );
+        // Every workspace's, and only those since.
+        assert_eq!(store.summarize(&Filter::default(), 0).await?.flows.runs, 3);
+        let since = Filter {
+            since_ms: Some(250),
+            ..Filter::default()
+        };
+        assert_eq!(store.summarize(&since, 0).await?.flows.runs, 1);
+        // No turns were kept beside them.
+        assert_eq!(store.summarize(&of("w1"), 0).await?.summary.turns, 0);
+        let whole = store.summarize(&of("w1"), 0).await?.flows.recent;
+        assert_eq!(whole[1], first);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_run_that_ends_again_replaces_its_record() -> Result<(), MetricsError> {
+        let store = store().await;
+        store.record_flow("w", flow("a", 100, Vec::new())).await?;
+        let again = FlowRunRecord {
+            outcome: "failed".into(),
+            ..flow("a", 100, vec![step("fix", "agent", "failed", None)])
+        };
+        store.record_flow("w", again.clone()).await?;
+        let flows = store.summarize(&Filter::default(), 0).await?.flows;
+        assert_eq!(flows.recent, [again]);
+        Ok(())
+    }
+
+    #[rstest]
+    #[case::no_id(FlowRunRecord { run: String::new(), ..flow("a", 0, Vec::new()) }, "no id")]
+    #[case::long_id(flow(&"a".repeat(NAME_MAX + 1), 0, Vec::new()), "longer than")]
+    #[case::no_outcome(FlowRunRecord { outcome: String::new(), ..flow("a", 0, Vec::new()) }, "no outcome")]
+    #[case::too_many_steps(
+        flow("a", 0, vec![step("fix", "agent", "done", None); NODES_MAX + 1]),
+        "steps, more than",
+    )]
+    #[case::nameless_step(flow("a", 0, vec![step("", "fn", "done", None)]), "have no name")]
+    fn refuses_what_is_wrong_with_a_run(#[case] run: FlowRunRecord, #[case] problem: &str) {
+        let problems = flow_problems(&run);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains(problem), "{problems:?}");
+    }
+
+    #[test]
+    fn collects_every_problem_of_a_run() {
+        let run = FlowRunRecord {
+            run: String::new(),
+            outcome: String::new(),
+            ..flow("a", 0, vec![step("", "fn", "done", None)])
+        };
+        assert_eq!(flow_problems(&run).len(), 3);
     }
 
     #[rstest]

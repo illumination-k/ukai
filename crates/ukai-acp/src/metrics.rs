@@ -5,12 +5,18 @@
 //! ([`MetricsEndpoint`]), which has `ukai-store` keep it. The app reads a
 //! workspace's turns back through the gateway ([`MetricsReader`]).
 //!
+//! A run of an ayaito flow is no part of a turn: its agents are not the
+//! session's. The relay sends what each run took, read from its folder
+//! (`crate::flows::Store::measure`), the same way
+//! ([`MetricsEndpoint::record_flow`]), and the summary a reader gets holds
+//! the runs beside the turns.
+//!
 //! Times are taken as events arrive: a phase runs from its first event until
 //! the next event of another kind.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ukai_domain::metrics::{Context, Tokens, ToolRecord, TurnRecord, TurnsSummary};
+use ukai_domain::metrics::{Context, FlowRunRecord, Tokens, ToolRecord, TurnRecord, TurnsSummary};
 
 use crate::{ConfigOption, ConfigValue, ResolveError, SessionEvent, TokenUsage, ToolStatus, Usage};
 
@@ -417,21 +423,44 @@ impl MetricsEndpoint {
     pub async fn record(&self, turn: TurnRecord) -> Result<(), RecordError> {
         use ukai_proto::gateway::v1 as gw;
         use ukai_proto::gateway::v1::workspace_metrics_client::WorkspaceMetricsClient;
-        let response = WorkspaceMetricsClient::new(self.channel.clone())
-            .record(gw::WorkspaceRecordRequest {
-                turn: Some(turn.into()),
-            })
-            .await
-            .map_err(|status| match status.code() {
-                tonic::Code::Unavailable => RecordError::Unavailable,
-                _ => RecordError::Failed(status.message().to_owned()),
-            })?
-            .into_inner();
-        if response.problems.is_empty() {
-            Ok(())
-        } else {
-            Err(RecordError::Refused(response.problems))
-        }
+        kept(
+            WorkspaceMetricsClient::new(self.channel.clone())
+                .record(gw::WorkspaceRecordRequest {
+                    turn: Some(turn.into()),
+                })
+                .await,
+        )
+    }
+
+    /// Record `run` of a flow in the workspace's checkout, in place of what
+    /// was recorded of that run before.
+    pub async fn record_flow(&self, run: FlowRunRecord) -> Result<(), RecordError> {
+        use ukai_proto::gateway::v1 as gw;
+        use ukai_proto::gateway::v1::workspace_metrics_client::WorkspaceMetricsClient;
+        kept(
+            WorkspaceMetricsClient::new(self.channel.clone())
+                .record_flow(gw::WorkspaceRecordFlowRequest {
+                    run: Some(run.into()),
+                })
+                .await,
+        )
+    }
+}
+
+/// Whether the gateway kept what it was sent.
+fn kept(
+    answer: Result<tonic::Response<ukai_proto::metrics::v1::RecordResponse>, tonic::Status>,
+) -> Result<(), RecordError> {
+    let response = answer
+        .map_err(|status| match status.code() {
+            tonic::Code::Unavailable => RecordError::Unavailable,
+            _ => RecordError::Failed(status.message().to_owned()),
+        })?
+        .into_inner();
+    if response.problems.is_empty() {
+        Ok(())
+    } else {
+        Err(RecordError::Refused(response.problems))
     }
 }
 

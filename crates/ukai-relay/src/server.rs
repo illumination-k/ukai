@@ -97,6 +97,14 @@ pub async fn run(options: Options) -> std::io::Result<()> {
     // What the gateway asks about the sessions for a secretary; see
     // `crate::sessions`.
     let (queries_tx, mut queries) = mpsc::unbounded_channel();
+    // Where what the turns and the flows' runs took goes, for the gateway
+    // to keep; see `crate::metrics`.
+    let metrics = match (&options.gateway, &options.token) {
+        (Some(url), Some(token)) => ukai_acp::metrics::MetricsEndpoint::for_workspace(url, token)
+            .inspect_err(|error| tracing::warn!(%error, "cannot reach the gateway for metrics"))
+            .ok(),
+        _ => None,
+    };
     // The runs of flows that sessions started and wait for: the relay tells
     // each when its run has ended; see `crate::flows::watch`.
     let flows_awaited = match (&cwd, options.role.works_in_checkout()) {
@@ -104,6 +112,13 @@ pub async fn run(options: Options) -> std::io::Result<()> {
             let waits = crate::mcp::flows::waits_file(&records.sessions);
             if let Err(error) = std::fs::write(&waits, b"") {
                 tracing::warn!(%error, path = %waits.display(), "cannot record flows' runs");
+            }
+            // What each run took, once it has ended; see `crate::flows::meter`.
+            if let Some(endpoint) = metrics.clone() {
+                crate::flows::meter(root.clone(), waits.clone(), move |record| {
+                    let endpoint = endpoint.clone();
+                    async move { crate::flows::send(&endpoint, record).await }
+                });
             }
             Some(crate::flows::watch(root.clone(), waits, queries_tx.clone()))
         }
@@ -143,17 +158,7 @@ pub async fn run(options: Options) -> std::io::Result<()> {
         conns: HashMap::new(),
         answers: crate::sessions::Answers::default(),
         sessions: records.sessions,
-        // What each turn took, for the gateway to keep; see `crate::metrics`.
-        meter: crate::metrics::Meter::new(match (&options.gateway, &options.token) {
-            (Some(url), Some(token)) => {
-                ukai_acp::metrics::MetricsEndpoint::for_workspace(url, token)
-                    .inspect_err(
-                        |error| tracing::warn!(%error, "cannot reach the gateway for metrics"),
-                    )
-                    .ok()
-            }
-            _ => None,
-        }),
+        meter: crate::metrics::Meter::new(metrics),
         snapshot_trigger: options.snapshot_trigger.clone(),
     };
     let (mut hub, init) = Hub::new(

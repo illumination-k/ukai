@@ -6,6 +6,10 @@
 //! shows it. [`MetricsPane`] shows one workspace's turns, [`MetricsOverview`]
 //! those of every workspace of each gateway the open projects declare, by
 //! agent and by model. Reading never starts a pod.
+//!
+//! Under the turns come the runs of ayaito flows in the same workspaces
+//! ([`FlowsView`]): a turn holds nothing of the run it started, so what each
+//! step of a run took is summed up on its own.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -13,7 +17,10 @@ use dioxus::prelude::*;
 use ukai_acp::metrics::MetricsReader;
 use ukai_core::metrics::{age_label, count_label, duration_label, percent};
 use ukai_core::{PaneContent, ProjectId, ReportSource};
-use ukai_domain::metrics::{Group, Summary, TurnRecord, TurnsSummary};
+use ukai_domain::flow::money;
+use ukai_domain::metrics::{
+    FlowRunRecord, FlowsSummary, Group, Summary, TokenTotals, TurnRecord, TurnsSummary,
+};
 
 use crate::follow::poll;
 use crate::icons::{Icon, Svg};
@@ -211,7 +218,7 @@ pub fn MetricsPane(project: ProjectId, place: ReportSource) -> Element {
             revision,
             period,
             every: false,
-            empty: "No turns measured in this period. The relay in the workspace's pod records each turn once it ends.",
+            empty: "No turns or flow runs measured in this period. The relay in the workspace's pod records each once it ends.",
         }
     }
 }
@@ -263,7 +270,7 @@ pub fn MetricsOverview() -> Element {
             revision,
             period,
             every: true,
-            empty: "No turns measured in this period. The relays in the gateways' pods record each turn once it ends.",
+            empty: "No turns or flow runs measured in this period. The relays in the gateways' pods record each once it ends.",
         }
     }
 }
@@ -281,14 +288,18 @@ fn MetricsBody(
 ) -> Element {
     let mut revision = revision;
     let mut period = period;
-    let (turns, sessions) = match &read {
-        Read::Loaded(read) => read
-            .iter()
-            .filter_map(|(_, read)| read.as_ref().ok())
-            .fold((0, 0), |(t, s), summary| {
-                (t + summary.summary.turns, s + summary.summary.sessions)
-            }),
-        _ => (0, 0),
+    let (turns, sessions, runs) = match &read {
+        Read::Loaded(read) => read.iter().filter_map(|(_, read)| read.as_ref().ok()).fold(
+            (0, 0, 0),
+            |(t, s, r), summary| {
+                (
+                    t + summary.summary.turns,
+                    s + summary.summary.sessions,
+                    r + summary.flows.runs,
+                )
+            },
+        ),
+        _ => (0, 0, 0),
     };
     rsx! {
         div { class: "pane-body metrics-pane",
@@ -309,6 +320,9 @@ fn MetricsBody(
                 }
                 if turns > 0 {
                     span { class: "muted", "{turns} turns · {sessions} sessions" }
+                }
+                if runs > 0 {
+                    span { class: "muted", "{runs} flow runs" }
                 }
                 span { class: "spacer" }
                 button {
@@ -344,11 +358,18 @@ fn MetricsBody(
                                                 }
                                             }
                                         },
-                                        Ok(summary) if summary.summary.turns == 0 => rsx! {
-                                            p { class: "muted hint", "{empty}" }
-                                        },
+                                        Ok(summary) if summary.summary.turns == 0 && summary.flows.runs == 0 => {
+                                            rsx! {
+                                                p { class: "muted hint", "{empty}" }
+                                            }
+                                        }
                                         Ok(summary) => rsx! {
-                                            SummaryView { summary, every }
+                                            if summary.flows.runs > 0 {
+                                                FlowsView { flows: summary.flows.clone(), every }
+                                            }
+                                            if summary.summary.turns > 0 {
+                                                SummaryView { summary, every }
+                                            }
                                         },
                                     }
                                 }
@@ -372,6 +393,7 @@ fn SummaryView(summary: TurnsSummary, every: bool) -> Element {
         tools,
         slowest,
         recent,
+        flows: _,
     } = summary;
     let now = now_ms();
     let split_total = all.split.total();
@@ -564,6 +586,231 @@ fn SummaryView(summary: TurnsSummary, every: bool) -> Element {
                                     TurnDetail { turn: turn.clone() }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The tokens in and out, as a table's cell reads them, or a dash when no
+/// agent said.
+fn tokens_label(tokens: &TokenTotals) -> String {
+    if tokens.turns == 0 {
+        "—".to_owned()
+    } else {
+        format!(
+            "{} / {}",
+            count_label(tokens.input),
+            count_label(tokens.output)
+        )
+    }
+}
+
+/// One gateway's summary of the runs of flows: what the runs took, what
+/// each step of them took across the runs, and the newest runs, each with
+/// its steps.
+#[component]
+fn FlowsView(flows: FlowsSummary, every: bool) -> Element {
+    let mut opened = use_signal(|| None::<usize>);
+    let FlowsSummary {
+        runs,
+        outcomes,
+        duration,
+        cost,
+        tokens,
+        steps,
+        recent,
+    } = flows;
+    let now = now_ms();
+    let columns = if every { "8" } else { "7" };
+    let mut outcomes = outcomes
+        .iter()
+        .map(|(outcome, count)| format!("{count} {outcome}"));
+    let outcome_first = outcomes.next().unwrap_or_default();
+    let outcome_rest = outcomes.collect::<Vec<_>>().join(" · ");
+    rsx! {
+        section { class: "metrics-section",
+            h3 { "Flow runs" }
+            div { class: "metrics-tiles",
+                Tile {
+                    label: "Run time",
+                    value: duration_label(duration.median),
+                    detail: format!(
+                        "median of {runs} · p90 {} · max {}",
+                        duration_label(duration.p90),
+                        duration_label(duration.max),
+                    ),
+                }
+                Tile {
+                    label: "Cost",
+                    value: cost.map_or_else(|| "—".to_owned(), money),
+                    detail: "what the runs' agents report".to_owned(),
+                }
+                Tile {
+                    label: "Tokens",
+                    value: if tokens.turns == 0 {
+                        "—".to_owned()
+                    } else {
+                        format!("{} in · {} out", count_label(tokens.input), count_label(tokens.output))
+                    },
+                    detail: if tokens.turns == 0 {
+                        "the runs' agents report none".to_owned()
+                    } else {
+                        format!(
+                            "{} read from cache · {} written",
+                            count_label(tokens.cached_read),
+                            count_label(tokens.cached_write),
+                        )
+                    },
+                }
+                Tile { label: "Outcomes", value: outcome_first, detail: outcome_rest }
+            }
+        }
+        if !steps.is_empty() {
+            section { class: "metrics-section",
+                h3 { "Flow steps" }
+                table { class: "metrics-table",
+                    thead {
+                        tr {
+                            th { "Step" }
+                            th { "Kind" }
+                            th { class: "num", "Runs" }
+                            th { class: "num", "Failed" }
+                            th { class: "num", "Retries" }
+                            th { class: "num", "Total" }
+                            th { class: "num", "Median" }
+                            th { class: "num", "p90" }
+                            th { class: "num", "Max" }
+                            th { class: "num", "Tokens in / out" }
+                            th { class: "num", "Cost" }
+                        }
+                    }
+                    tbody {
+                        for step in steps {
+                            tr { key: "{step.kind}:{step.name}",
+                                td { class: "title", title: "{step.name}", "{step.name}" }
+                                td { class: "muted", "{step.kind}" }
+                                td { class: "num", "{step.runs}" }
+                                td { class: if step.failed > 0 { "num failed" } else { "num" },
+                                    "{step.failed}"
+                                }
+                                td { class: "num", "{step.retries}" }
+                                td { class: "num", "{duration_label(step.spread.total)}" }
+                                td { class: "num", "{duration_label(step.spread.median)}" }
+                                td { class: "num", "{duration_label(step.spread.p90)}" }
+                                td { class: "num", "{duration_label(step.spread.max)}" }
+                                td { class: "num", "{tokens_label(&step.tokens)}" }
+                                td { class: "num",
+                                    if step.cost > 0.0 {
+                                        "{money(step.cost)}"
+                                    } else {
+                                        "—"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        section { class: "metrics-section",
+            h3 { "Recent flow runs" }
+            table { class: "metrics-table",
+                thead {
+                    tr {
+                        th { "Started" }
+                        if every {
+                            th { "Agent" }
+                        }
+                        th { "Run" }
+                        th { "Session" }
+                        th { class: "num", "Time" }
+                        th { class: "num", "Steps" }
+                        th { class: "num", "Cost" }
+                        th { "Outcome" }
+                    }
+                }
+                tbody {
+                    for (index, run) in recent.into_iter().enumerate() {
+                        tr {
+                            key: "{index}",
+                            class: if opened() == Some(index) { "turn open" } else { "turn" },
+                            title: "Show its steps",
+                            onclick: move |_| {
+                                let now = if opened() == Some(index) { None } else { Some(index) };
+                                opened.set(now);
+                            },
+                            td { "{age_label(now, run.started_at_ms)}" }
+                            if every {
+                                td { class: "muted", {run.agent.clone().unwrap_or_default()} }
+                            }
+                            td { class: "mono title", title: "{run.run}", "{run.run}" }
+                            td { class: "mono",
+                                {run.session_id.as_deref().map_or_else(|| "shell".to_owned(), |id| short(Some(id)))}
+                            }
+                            td { class: "num", "{duration_label(run.duration_ms)}" }
+                            td { class: "num", "{run.nodes.len()}" }
+                            td { class: "num", {run.cost.map_or_else(|| "—".to_owned(), money)} }
+                            td { class: if run.outcome == "failed" { "failed" } else { "" }, "{run.outcome}" }
+                        }
+                        if opened() == Some(index) {
+                            tr { key: "{index}-steps", class: "turn-tools",
+                                td { colspan: columns,
+                                    FlowRunDetail { run: run.clone() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One run's steps, each with what it took.
+#[component]
+fn FlowRunDetail(run: FlowRunRecord) -> Element {
+    rsx! {
+        div { class: "turn-detail",
+            if run.nodes.is_empty() {
+                div { class: "muted", "No steps." }
+            }
+            for (index, node) in run.nodes.iter().cloned().enumerate() {
+                {
+                    let mut said = vec![node.name.clone()];
+                    if node.runs > 1 {
+                        said.push(format!("×{}", node.runs));
+                    }
+                    if node.retries > 0 {
+                        said.push(format!("{} retries", node.retries));
+                    }
+                    if let Some(cost) = node.cost {
+                        said.push(money(cost));
+                    }
+                    if let Some(tokens) = node.tokens {
+                        said.push(
+                            format!(
+                                "{} in / {} out",
+                                count_label(tokens.input),
+                                count_label(tokens.output),
+                            ),
+                        );
+                    }
+                    if !node.models.is_empty() {
+                        said.push(node.models.join(", "));
+                    }
+                    said.extend(node.error.clone());
+                    let said = said.join(" · ");
+                    rsx! {
+                        div { key: "{index}", class: "turn-tool",
+                            span { class: "num",
+                                {node.duration_ms.map(duration_label).unwrap_or_else(|| "—".to_owned())}
+                            }
+                            span { class: "muted", "{node.kind}" }
+                            span { class: "title", title: "{said}", "{said}" }
+                            span { class: if node.status == "failed" { "failed" } else { "muted" }, "{node.status}" }
                         }
                     }
                 }
