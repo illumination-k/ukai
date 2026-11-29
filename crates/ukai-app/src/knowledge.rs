@@ -114,6 +114,15 @@ fn tags_label(tags: &[String], on_demand: bool) -> String {
     label
 }
 
+/// A note's sources as one line.
+fn sources_label(sources: &[String]) -> String {
+    if sources.is_empty() {
+        "none".to_owned()
+    } else {
+        sources.join(", ")
+    }
+}
+
 /// What one gateway agent listed.
 pub type Fetched = (String, Result<Listing, String>);
 

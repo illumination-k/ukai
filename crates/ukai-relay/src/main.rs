@@ -52,6 +52,14 @@ struct Cli {
     /// other workspaces.
     #[arg(long, env = "UKAI_SECRETARY")]
     secretary: bool,
+    /// The agent is the project's researcher, which gathers what bears on
+    /// it from outside.
+    #[arg(long, env = "UKAI_RESEARCHER")]
+    researcher: bool,
+    /// MCP servers every session gets beside the relay's own, as the
+    /// gateway wrote them (`ukai_domain::mcp_servers`).
+    #[arg(long, env = ukai_domain::mcp_servers::SERVERS_ENV, hide_env_values = true)]
+    mcp_servers: Option<String>,
     /// The agent and its arguments.
     #[arg(last = true, required = true, value_name = "AGENT")]
     command: Vec<String>,
@@ -84,6 +92,9 @@ enum Mode {
         /// Offer the tools that run ayaito flows in the checkout.
         #[arg(long)]
         flows: bool,
+        /// Tell the agent how a researcher works.
+        #[arg(long)]
+        researcher: bool,
     },
 }
 
@@ -132,6 +143,7 @@ async fn serve(cli: Cli) -> ExitCode {
         sessions,
         secretary,
         flows,
+        researcher,
     }) = cli.mode
     {
         let key = std::env::var(ukai_relay::hub::SESSION_KEY_ENV)
@@ -190,7 +202,7 @@ async fn serve(cli: Cli) -> ExitCode {
             _ => None,
         };
         return match ukai_relay::mcp::serve(
-            &root, notes, previews, review, publishing, secretary, flows,
+            &root, notes, previews, review, publishing, secretary, flows, researcher,
         )
         .await
         {
@@ -213,7 +225,16 @@ async fn serve(cli: Cli) -> ExitCode {
         command: program,
         args: command.collect(),
         snapshot_trigger: cli.snapshot_trigger,
-        secretary: cli.secretary,
+        role: ukai_relay::mcp::Role::of(cli.secretary, cli.researcher),
+        mcp_servers: cli
+            .mcp_servers
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| {
+                ukai_relay::mcp::declared_servers(&text, |var| {
+                    std::env::var(var).ok().filter(|value| !value.is_empty())
+                })
+            })
+            .unwrap_or_default(),
     };
     match run(options).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -264,7 +285,7 @@ mod tests {
     fn mcp_needs_no_agent() {
         let cli = parse(&["mcp", "--root", "/workspace"]).unwrap_or_else(|e| panic!("{e}"));
         assert!(
-            matches!(cli.mode, Some(Mode::Mcp { root, gateway: None, previews: None, review: None, sessions: None, secretary: false, flows: false }) if root == std::path::Path::new("/workspace"))
+            matches!(cli.mode, Some(Mode::Mcp { root, gateway: None, previews: None, review: None, sessions: None, secretary: false, flows: false, researcher: false }) if root == std::path::Path::new("/workspace"))
         );
         let cli =
             parse(&["mcp", "--gateway", "http://ukai-gateway"]).unwrap_or_else(|e| panic!("{e}"));

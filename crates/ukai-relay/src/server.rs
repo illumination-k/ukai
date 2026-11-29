@@ -40,10 +40,15 @@ pub struct Options {
     /// Touched after every finished turn, for the pod's workspace sidecar to
     /// take a snapshot.
     pub snapshot_trigger: Option<PathBuf>,
-    /// The agent is a secretary: its MCP server offers the tools that read
-    /// and prompt the other workspaces, which the gateway answers only for
-    /// a secretary's pod.
-    pub secretary: bool,
+    /// What the agent is there for. A secretary's MCP server offers the
+    /// tools that read and prompt the other workspaces, which the gateway
+    /// answers only for a secretary's pod; a researcher's tells it how a
+    /// run of research goes.
+    pub role: crate::mcp::Role,
+    /// ACP `mcpServers` entries added to every session beside the relay's
+    /// own: what `gateway.toml` declares for the agent
+    /// (`crate::mcp::declared_servers`).
+    pub mcp_servers: Vec<Value>,
 }
 
 enum Event {
@@ -94,8 +99,8 @@ pub async fn run(options: Options) -> std::io::Result<()> {
     let (queries_tx, mut queries) = mpsc::unbounded_channel();
     // The runs of flows that sessions started and wait for: the relay tells
     // each when its run has ended; see `crate::flows::watch`.
-    let flows_awaited = match (&cwd, options.secretary) {
-        (Some(root), false) => {
+    let flows_awaited = match (&cwd, options.role.works_in_checkout()) {
+        (Some(root), true) => {
             let waits = crate::mcp::flows::waits_file(&records.sessions);
             if let Err(error) = std::fs::write(&waits, b"") {
                 tracing::warn!(%error, path = %waits.display(), "cannot record flows' runs");
@@ -155,9 +160,15 @@ pub async fn run(options: Options) -> std::io::Result<()> {
         cwd.map(|dir| dir.to_string_lossy().into_owned()),
         mcp_servers,
     );
-    // Only a secretary with the gateway to reach has the tools its role needs.
-    if options.secretary && gateway.is_some() {
-        hub.append_system_prompt(crate::mcp::secretary::system_prompt());
+    match options.role {
+        // Only a secretary with the gateway to reach has the tools its role needs.
+        crate::mcp::Role::Secretary if gateway.is_some() => {
+            hub.append_system_prompt(crate::mcp::secretary::system_prompt());
+        }
+        crate::mcp::Role::Researcher => {
+            hub.append_system_prompt(crate::mcp::researcher::system_prompt());
+        }
+        _ => {}
     }
     outlet.dispatch(init);
     let mut idle_since = Some(Instant::now());
@@ -284,27 +295,29 @@ fn routes(
 }
 
 /// The MCP servers every session gets: this binary, started again by the
-/// agent.
+/// agent, then those `gateway.toml` declares for it.
 fn mcp_servers(
     options: &Options,
     cwd: Option<&Path>,
     gateway: Option<&crate::mcp::Gateway>,
     records: &Records,
 ) -> Vec<Value> {
-    match (cwd, std::env::current_exe()) {
+    let works = options.role.works_in_checkout();
+    let mut servers = match (cwd, std::env::current_exe()) {
         (Some(root), Ok(program)) => {
             vec![crate::mcp::server_entry(
                 &program,
                 root,
                 gateway,
-                // A secretary hands work off rather than doing it, so it is
-                // told nothing about showing servers or reviewing changes.
-                (!options.secretary).then_some(records.previews.as_path()),
-                (!options.secretary).then_some(records.review.as_path()),
+                // A secretary hands work off and a researcher reads rather
+                // than doing it, so neither is told about showing servers
+                // or reviewing changes.
+                works.then_some(records.previews.as_path()),
+                works.then_some(records.review.as_path()),
                 Some(&records.sessions),
-                options.secretary,
+                options.role,
                 // Nor about running workflows of agents.
-                !options.secretary,
+                works,
             )]
         }
         (_, Err(error)) => {
@@ -312,7 +325,9 @@ fn mcp_servers(
             Vec::new()
         }
         (None, _) => Vec::new(),
-    }
+    };
+    servers.extend(options.mcp_servers.iter().cloned());
+    servers
 }
 
 /// Where what the hub puts out goes.
