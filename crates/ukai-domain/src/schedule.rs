@@ -47,10 +47,10 @@ pub fn problems(spec: &ScheduleSpec) -> Vec<Problem> {
         Task::Command { command } if command.trim().is_empty() => {
             problems.push(Problem::EmptyCommand);
         }
-        Task::Prompt { prompt } if prompt.trim().is_empty() => {
+        Task::Prompt { prompt } | Task::Heartbeat { prompt } if prompt.trim().is_empty() => {
             problems.push(Problem::EmptyPrompt);
         }
-        Task::Command { .. } | Task::Prompt { .. } => {}
+        Task::Command { .. } | Task::Prompt { .. } | Task::Heartbeat { .. } => {}
     }
     if offset(spec.utc_offset_minutes).is_none() {
         problems.push(Problem::InvalidOffset(spec.utc_offset_minutes));
@@ -126,7 +126,7 @@ impl Schedules {
     /// Add a schedule under `id` (made by the caller, unique), counting from `now`.
     pub fn add(&mut self, id: String, agent: String, spec: ScheduleSpec, now: i64) -> &Schedule {
         self.list.push_mut(Schedule {
-            workspace_key: format!("schedule-{id}"),
+            workspace_key: format!("{}{id}", crate::heartbeat::SCHEDULE_KEY_PREFIX),
             id,
             agent,
             spec,

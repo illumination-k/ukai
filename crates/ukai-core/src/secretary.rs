@@ -53,8 +53,7 @@ impl Item {
             .as_deref()
             .or(session.last_prompt.as_deref())
             .map(|text| {
-                let text =
-                    ukai_domain::secretary::unmarked(text).map_or(text, |(_, prompt)| prompt);
+                let text = ukai_domain::heartbeat::asked(text);
                 text.lines()
                     .map(str::trim)
                     .find(|line| !line.is_empty())
