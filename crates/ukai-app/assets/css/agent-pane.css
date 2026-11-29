@@ -90,6 +90,33 @@
   color: var(--muted-fg);
 }
 
+/* A heartbeat's prompt (a schedule's, to the standing session): folded to
+   its schedule's name, since it reads the same every time. */
+.msg.user.from-heartbeat {
+  padding: 4px 12px;
+  border-style: dashed;
+  border-color: var(--border);
+  background: transparent;
+  color: var(--muted-fg);
+  font-size: 12px;
+}
+
+.msg.user.from-heartbeat summary {
+  cursor: pointer;
+}
+
+.msg.user.from-heartbeat .from {
+  display: inline;
+  margin-right: 6px;
+}
+
+/* The agent's answer to a heartbeat that found nothing. */
+.heartbeat-quiet {
+  align-self: flex-end;
+  font-size: 11px;
+  color: var(--muted-fg);
+}
+
 .thought {
   color: var(--muted-fg);
 }

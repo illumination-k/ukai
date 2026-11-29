@@ -7,6 +7,8 @@
 //! survive the gateway restarting. Every run of a schedule asks for the same
 //! workspace (`pod` scope, keyed by [`Schedule::workspace_key`]), so a client
 //! can open that pod, and a prompt run's session, afterwards.
+//! A heartbeat is the exception: its prompt goes to the agent's standing
+//! session, wherever that is ([`crate::heartbeat`]).
 //!
 //! When a schedule is due, and what is wrong with one, is
 //! `ukai_domain::schedule`'s business; this module stores, fires, and runs.
@@ -201,7 +203,13 @@ impl Scheduler {
         Some(info)
     }
 
-    fn append(&self, id: &str, text: &str) {
+    /// Note the session a run of `id` goes on in, and save it.
+    pub(crate) fn record_session(&self, id: &str, session: String) {
+        self.state().record_session(id, session);
+        self.save(id);
+    }
+
+    pub(crate) fn append(&self, id: &str, text: &str) {
         self.state().append_output(id, text);
     }
 }
@@ -310,6 +318,10 @@ async fn execute(
     let Some(agent) = gateway.agents.get(&schedule.agent).cloned() else {
         return failed(format!("the gateway has no agent `{}`", schedule.agent));
     };
+    if let Task::Heartbeat { prompt } = &schedule.spec.task {
+        // Not in the schedule's own workspace: in the agent's standing session.
+        return crate::heartbeat::run(gateway, schedule, prompt, stop).await;
+    }
     let plan = Plan::new(
         &schedule.agent,
         agent,
@@ -348,6 +360,7 @@ async fn execute(
             run_command(gateway, id, &pod_name, &endpoint, command, stop).await
         }
         Task::Prompt { prompt } => run_prompt(gateway, id, &endpoint, prompt, stop).await,
+        Task::Heartbeat { .. } => failed("a heartbeat runs in no workspace of its own".to_owned()),
     };
     flush.abort();
     outcome

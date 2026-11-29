@@ -80,6 +80,10 @@ fn the_pattern_is_read_at_the_authors_offset() {
     ScheduleSpec { name: " ".into(), cron: "bad".into(), utc_offset_minutes: 100_000, task: Task::Prompt { prompt: String::new() }, enabled: true },
     vec![Problem::EmptyName, Problem::InvalidCron(String::new()), Problem::EmptyPrompt, Problem::InvalidOffset(100_000)],
 )]
+#[case::empty_heartbeat(
+    ScheduleSpec { task: Task::Heartbeat { prompt: " ".into() }, ..spec("@daily", 0) },
+    vec![Problem::EmptyPrompt],
+)]
 #[case::empty_command(
     ScheduleSpec { task: Task::Command { command: "\n".into() }, ..spec("@daily", 0) },
     vec![Problem::EmptyCommand],

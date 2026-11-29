@@ -10,6 +10,9 @@ pub enum Task {
     Command { command: String },
     /// One prompt turn of the agent, in a session of its own.
     Prompt { prompt: String },
+    /// One prompt turn in the agent's standing session (see
+    /// [`crate::heartbeat`]), so the agent wakes with what it was on.
+    Heartbeat { prompt: String },
 }
 
 /// The part of a schedule its author sets.
@@ -81,7 +84,8 @@ pub struct Run {
     /// Whether `output` lost its beginning.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
-    /// The ACP session of a prompt run, to open in a pane afterwards.
+    /// The ACP session of a prompt or heartbeat run, to open in a pane
+    /// afterwards.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
 }

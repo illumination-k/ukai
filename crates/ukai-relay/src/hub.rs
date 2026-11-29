@@ -117,6 +117,8 @@ struct Session {
     loading: bool,
     /// How the last turn ended.
     stop_reason: Option<String>,
+    /// When it was last prompted, in Unix seconds.
+    prompted: Option<i64>,
 }
 
 impl Session {
@@ -130,6 +132,7 @@ impl Session {
     /// Record the user's message of a `session/prompt` or steer: the agent
     /// does not echo it, but a replay should show it.
     fn record_user_turn(&mut self, message: &Value) {
+        self.prompted = Some(now());
         let sid = message
             .pointer("/params/sessionId")
             .cloned()
@@ -149,6 +152,16 @@ impl Session {
             )
         }));
     }
+}
+
+/// Unix seconds, for telling which session was prompted last across the
+/// relays of an agent's workspaces.
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+        .unwrap_or_default()
 }
 
 #[derive(Debug)]
@@ -246,6 +259,7 @@ impl Hub {
                     waiting: !state.pending.is_empty(),
                     last_prompt,
                     last_reply,
+                    prompted: state.prompted,
                 }
             })
             .collect()

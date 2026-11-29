@@ -64,6 +64,10 @@ message Task {
     string command = 1;
     // One prompt turn of the agent, in a session of its own.
     string prompt = 2;
+    // One prompt turn in the agent's standing session: the one last
+    // prompted in its workspaces other than the schedules' own, so the
+    // agent wakes with what it and the user were on.
+    string heartbeat = 3;
   }
 }
 
@@ -125,7 +129,7 @@ message Run {
   string output = 5;
   // Whether `output` lost its beginning.
   bool truncated = 6;
-  // The ACP session of a prompt run.
+  // The ACP session of a prompt or heartbeat run.
   optional string session = 7;
 }
 

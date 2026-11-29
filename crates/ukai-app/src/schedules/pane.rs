@@ -97,7 +97,7 @@ pub fn ScheduleView(
     // The command or the prompt, whichever is shown.
     let task_field = field(|spec| match &spec.task {
         Task::Command { command } => command.clone(),
-        Task::Prompt { prompt } => prompt.clone(),
+        Task::Prompt { prompt } | Task::Heartbeat { prompt } => prompt.clone(),
     });
     let cron_field = field(|spec| spec.cron.clone());
 
@@ -169,7 +169,9 @@ pub fn ScheduleView(
         .as_ref()
         .and_then(|info| info.last_run.as_ref())
         .is_some_and(|run| run.outcome == Outcome::Running);
+    let is_command = matches!(current.task, Task::Command { .. });
     let is_prompt = matches!(current.task, Task::Prompt { .. });
+    let is_heartbeat = matches!(current.task, Task::Heartbeat { .. });
     let endpoint_error = endpoint.read().as_ref().err().cloned();
 
     // Send `spec` to the gateway: create the schedule, or change it.
@@ -301,10 +303,10 @@ pub fn ScheduleView(
                     span { class: "field-label", "Run" }
                     div { class: "segmented",
                         button {
-                            class: if !is_prompt { "active" } else { "" },
+                            class: if is_command { "active" } else { "" },
                             onclick: move |_| {
                                 if let Some(draft) = draft.write().as_mut()
-                                    && matches!(draft.task, Task::Prompt { .. })
+                                    && !matches!(draft.task, Task::Command { .. })
                                 {
                                     draft.task = Task::Command {
                                         command: String::new(),
@@ -316,15 +318,42 @@ pub fn ScheduleView(
                         button {
                             class: if is_prompt { "active" } else { "" },
                             onclick: move |_| {
-                                if let Some(draft) = draft.write().as_mut()
-                                    && matches!(draft.task, Task::Command { .. })
-                                {
-                                    draft.task = Task::Prompt {
-                                        prompt: String::new(),
-                                    };
+                                if let Some(draft) = draft.write().as_mut() {
+                                    // A heartbeat's prompt stays; a command is not one.
+                                    match std::mem::replace(
+                                        &mut draft.task,
+                                        Task::Prompt {
+                                            prompt: String::new(),
+                                        },
+                                    ) {
+                                        Task::Prompt { prompt } | Task::Heartbeat { prompt } => {
+                                            draft.task = Task::Prompt { prompt };
+                                        }
+                                        Task::Command { .. } => {}
+                                    }
                                 }
                             },
                             "Prompt"
+                        }
+                        button {
+                            class: if is_heartbeat { "active" } else { "" },
+                            title: "A prompt to the agent's standing session, such as a secretary's conversation with you",
+                            onclick: move |_| {
+                                if let Some(draft) = draft.write().as_mut() {
+                                    match std::mem::replace(
+                                        &mut draft.task,
+                                        Task::Heartbeat {
+                                            prompt: String::new(),
+                                        },
+                                    ) {
+                                        Task::Prompt { prompt } | Task::Heartbeat { prompt } => {
+                                            draft.task = Task::Heartbeat { prompt };
+                                        }
+                                        Task::Command { .. } => {}
+                                    }
+                                }
+                            },
+                            "Heartbeat"
                         }
                     }
                 }
@@ -372,6 +401,28 @@ pub fn ScheduleView(
                             }
                             span { class: "muted field-hint",
                                 "One turn in a session of its own. A permission request waits until you open the session and answer it."
+                            }
+                        }
+                    },
+                    Task::Heartbeat { .. } => rsx! {
+                        div { class: "field",
+                            span { class: "field-label", "Heartbeat prompt" }
+                            textarea {
+                                rows: 5,
+                                placeholder: "Look at the agents. Tell me what waits for me or has finished.",
+                                id: task_field.id(),
+                                onmounted: move |_| task_field.mounted(),
+                                oninput: move |event| {
+                                    task_field.typed(&event.value());
+                                    if let Some(draft) = draft.write().as_mut() {
+                                        draft.task = Task::Heartbeat {
+                                            prompt: event.value(),
+                                        };
+                                    }
+                                },
+                            }
+                            span { class: "muted field-hint",
+                                "One turn in the agent's standing session: the one prompted last, so a secretary wakes in its conversation with you. Skipped while that session's turn is running; with no session, one is started. The agent answers HEARTBEAT_OK when it has nothing to tell."
                             }
                         }
                     },
@@ -536,6 +587,7 @@ fn RunRow(project: ProjectId, info: ScheduleInfo, run: Run, open: bool) -> Eleme
         Outcome::Stopped => ("idle", "Stopped".to_owned()),
         Outcome::Interrupted => ("idle", "Interrupted (the gateway restarted)".to_owned()),
     };
+    let heartbeat = matches!(info.schedule.spec.task, Task::Heartbeat { .. });
     let started = when_unix(run.started, now);
     let took = run
         .finished
@@ -567,7 +619,9 @@ fn RunRow(project: ProjectId, info: ScheduleInfo, run: Run, open: bool) -> Eleme
             } else if run.outcome != Outcome::Running {
                 p { class: "muted hint", "No output." }
             }
-            if let Some(session) = run.session.clone() {
+            // A heartbeat's session is the agent's standing one, in a workspace
+            // of the user's, not of the schedule: there is none to open here.
+            if let Some(session) = run.session.clone().filter(|_| !heartbeat) {
                 button {
                     class: "outline small",
                     onclick: move |_| open_run_session(app, &project, &info, &session),

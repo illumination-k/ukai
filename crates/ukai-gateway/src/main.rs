@@ -37,7 +37,8 @@
 //! `Commands` list the files of its checkout and run the user's commands
 //! there, through the pod's relay, for the composer's `@` and `!`; `Schedules`
 //! keeps the agent's [`schedules`], commands and prompts the gateway runs on
-//! a cron pattern, in a workspace of each schedule's own. These name the
+//! a cron pattern, in a workspace of each schedule's own, or, for a
+//! [`heartbeat`], in the agent's standing session. These name the
 //! workspace in the request rather than in headers.
 //!
 //! `ukai.gateway.v1.Knowledge` (gRPC and gRPC-Web, on the same port) is the
@@ -95,6 +96,7 @@ mod archive;
 mod bridge;
 mod cluster;
 mod config;
+mod heartbeat;
 mod job;
 mod knowledge;
 mod metrics;

@@ -718,6 +718,7 @@ fn lists_sessions_with_their_state() {
         .try_into()
         .unwrap_or_else(|s| panic!("{s:?}"));
     assert!(summary.running);
+    assert!(summary.prompted.is_some(), "a prompt is timed");
     assert_eq!(summary.last_prompt.as_deref(), Some("fix the build"));
     assert_eq!(summary.last_reply.as_deref(), Some("Fixed."));
 
