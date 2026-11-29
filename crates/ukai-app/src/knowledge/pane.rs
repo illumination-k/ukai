@@ -7,10 +7,14 @@ use ukai_core::review::{self, LineKind};
 use ukai_core::{PaneContent, PaneId, ProjectId};
 use ukai_domain::knowledge::{self, Note, NoteSpec, NoteWrite, Revision};
 
-use super::{PANE_EVERY, editor_label, explain, provenance_label, refresh, resolve, tags_label};
+use super::{
+    PANE_EVERY, editor_label, explain, provenance_label, refresh, resolve, sources_label,
+    tags_label,
+};
 use crate::follow::{self, Workspace, poll};
 use crate::markdown::Markdown;
 use crate::projects::AppSignals;
+use crate::report_pane::open_external;
 use crate::schedules::{local_now, when_unix};
 use crate::text_field::{TextField, use_text_field};
 
@@ -114,16 +118,48 @@ struct Draft {
     base: u64,
     /// The tags as typed; `spec.tags` is what they parse to.
     tags: String,
+    /// The sources as typed, one per line; `spec.sources` likewise.
+    sources: String,
 }
 
 impl Draft {
     fn of(name: String, spec: NoteSpec, base: u64) -> Self {
         let tags = spec.tags.join(", ");
+        let sources = spec.sources.join("\n");
         Self {
             name,
             spec,
             base,
             tags,
+            sources,
+        }
+    }
+}
+
+/// Where a note says it comes from, outside the repositories: links the
+/// system browser opens, shown whole so that what is read is where it leads.
+#[component]
+fn Sources(sources: Vec<String>) -> Element {
+    rsx! {
+        if !sources.is_empty() {
+            div { class: "note-sources",
+                span { class: "muted", "Sources" }
+                for source in sources {
+                    a {
+                        key: "{source}",
+                        class: "link mono",
+                        title: "Open in the browser",
+                        onclick: {
+                            let source = source.clone();
+                            move |event: MouseEvent| {
+                                event.prevent_default();
+                                open_external(&source);
+                            }
+                        },
+                        "{source}"
+                    }
+                }
+            }
         }
     }
 }
@@ -178,6 +214,7 @@ pub fn NoteView(pane: PaneId, project: ProjectId, agent: String, note: Option<St
                     body: String::new(),
                     tags: Vec::new(),
                     on_demand: false,
+                    sources: Vec::new(),
                 },
                 0,
             )
@@ -209,6 +246,7 @@ pub fn NoteView(pane: PaneId, project: ProjectId, agent: String, note: Option<St
     let name_field = field(|draft| draft.name.clone());
     let description_field = field(|draft| draft.spec.description.clone());
     let tags_field = field(|draft| draft.tags.clone());
+    let sources_field = field(|draft| draft.sources.clone());
     let body_field = field(|draft| draft.spec.body.clone());
 
     use_future({
@@ -353,7 +391,7 @@ pub fn NoteView(pane: PaneId, project: ProjectId, agent: String, note: Option<St
         let by = editor_label(saved.updated_by);
         let from = provenance_label(&saved.provenance);
         let review = saved.awaits_review().then(|| {
-            let (old, old_description, old_tags) = saved
+            let (old, old_description, old_tags, old_sources) = saved
                 .approved
                 .as_ref()
                 .map(|a| {
@@ -361,10 +399,16 @@ pub fn NoteView(pane: PaneId, project: ProjectId, agent: String, note: Option<St
                         Some(a.spec.body.clone()),
                         Some(a.spec.description.clone()),
                         (a.spec.tags.clone(), a.spec.on_demand),
+                        a.spec.sources.clone(),
                     )
                 })
-                .unwrap_or((None, None, (saved.spec.tags.clone(), saved.spec.on_demand)));
-            (saved.revision, old, old_description, old_tags)
+                .unwrap_or((
+                    None,
+                    None,
+                    (saved.spec.tags.clone(), saved.spec.on_demand),
+                    saved.spec.sources.clone(),
+                ));
+            (saved.revision, old, old_description, old_tags, old_sources)
         });
         let approve = {
             let name = saved.name.clone();
@@ -452,6 +496,7 @@ pub fn NoteView(pane: PaneId, project: ProjectId, agent: String, note: Option<St
                                 tags: saved.spec.tags.clone(),
                                 on_demand: saved.spec.on_demand,
                             }
+                            Sources { sources: saved.spec.sources.clone() }
                         }
                         div { class: "note-head-actions",
                             button {
@@ -489,7 +534,7 @@ pub fn NoteView(pane: PaneId, project: ProjectId, agent: String, note: Option<St
                             }
                         }
                     }
-                    if let Some((revision, old, old_description, old_tags)) = review {
+                    if let Some((revision, old, old_description, old_tags, old_sources)) = review {
                         div { class: "review",
                             p {
                                 if old.is_some() {
@@ -509,6 +554,9 @@ pub fn NoteView(pane: PaneId, project: ProjectId, agent: String, note: Option<St
                                 p { class: "muted",
                                     "Tags were: {tags_label(&old_tags.0, old_tags.1)}"
                                 }
+                            }
+                            if old_sources != saved.spec.sources {
+                                p { class: "muted", "Sources were: {sources_label(&old_sources)}" }
                             }
                             div { class: "schedule-actions",
                                 button { disabled: busy(), onclick: approve,
@@ -648,6 +696,27 @@ pub fn NoteView(pane: PaneId, project: ProjectId, agent: String, note: Option<St
                             },
                         }
                         "On demand: agents are only told how many notes there are per tag, and look this one up when their task calls for it"
+                    }
+                }
+                div { class: "field",
+                    span { class: "field-label", "Sources" }
+                    textarea {
+                        class: "mono",
+                        rows: 2,
+                        id: sources_field.id(),
+                        onmounted: move |_| sources_field.mounted(),
+                        spellcheck: false,
+                        placeholder: "https://arxiv.org/abs/2401.01234",
+                        oninput: move |event| {
+                            sources_field.typed(&event.value());
+                            if let Some(draft) = draft.write().as_mut() {
+                                draft.spec.sources = knowledge::parse_sources(&event.value());
+                                draft.sources = event.value();
+                            }
+                        },
+                    }
+                    span { class: "muted field-hint",
+                        "One URL per line: what the note takes from outside the repositories, for whoever reviews it to check."
                     }
                 }
                 div { class: "field",

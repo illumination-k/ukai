@@ -13,7 +13,9 @@
 pub mod annotation;
 pub mod checkout;
 pub mod flow;
+pub mod heartbeat;
 pub mod knowledge;
+pub mod mcp_servers;
 pub mod metrics;
 mod mirror;
 pub mod ports;

@@ -107,13 +107,15 @@ impl PodSecretary {
 /// Whether `secretary` created the schedule: its prompt carries its mark.
 fn made_by(info: &ScheduleInfo, secretary: &str) -> bool {
     match &info.schedule.spec.task {
-        Task::Prompt { prompt } => unmarked(prompt).is_some_and(|(by, _)| by == secretary),
+        Task::Prompt { prompt } | Task::Heartbeat { prompt } => {
+            unmarked(prompt).is_some_and(|(by, _)| by == secretary)
+        }
         Task::Command { .. } => false,
     }
 }
 
-/// `spec` as `secretary` may save it: a prompt, marked as its own (once,
-/// whatever mark it came with).
+/// `spec` as `secretary` may save it: a prompt or a heartbeat, marked as
+/// its own (once, whatever mark it came with).
 fn secretary_spec(secretary: &str, spec: ScheduleSpec) -> Result<ScheduleSpec, Status> {
     let ScheduleSpec {
         name,
@@ -122,19 +124,27 @@ fn secretary_spec(secretary: &str, spec: ScheduleSpec) -> Result<ScheduleSpec, S
         task,
         enabled,
     } = spec;
-    let Task::Prompt { prompt } = task else {
-        return Err(Status::permission_denied(
-            "a secretary schedules prompts, not commands",
-        ));
+    // A heartbeat stays one: only where the prompt goes differs.
+    let (prompt, heartbeat) = match task {
+        Task::Prompt { prompt } => (prompt, false),
+        Task::Heartbeat { prompt } => (prompt, true),
+        Task::Command { .. } => {
+            return Err(Status::permission_denied(
+                "a secretary schedules prompts, not commands",
+            ));
+        }
     };
     let prompt = unmarked(&prompt).map_or(prompt.as_str(), |(_, prompt)| prompt);
     prompt_problem(prompt)?;
+    let prompt = marked(secretary, prompt);
     Ok(ScheduleSpec {
         name,
         cron,
         utc_offset_minutes,
-        task: Task::Prompt {
-            prompt: marked(secretary, prompt),
+        task: if heartbeat {
+            Task::Heartbeat { prompt }
+        } else {
+            Task::Prompt { prompt }
         },
         enabled,
     })
@@ -209,22 +219,30 @@ pub async fn workspaces(
     Ok(futures::future::join_all(listed).await)
 }
 
-async fn sessions(gateway: &Gateway, pod: RunningPod) -> gw::RunningWorkspace {
+/// The sessions `relay` lists, or why it did not.
+pub async fn listed(
+    gateway: &Gateway,
+    relay: &RelayEndpoint,
+) -> Result<Vec<SessionSummary>, String> {
     let asked = gateway
         .http
-        .get(pod.relay.sessions_url(""))
-        .bearer_auth(&pod.relay.token)
+        .get(relay.sessions_url(""))
+        .bearer_auth(&relay.token)
         .timeout(LIST_TIMEOUT)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status);
-    let listed = match asked {
+    match asked {
         Ok(response) => response
             .json::<Vec<SessionSummary>>()
             .await
             .map_err(|error| error.to_string()),
         Err(error) => Err(error.to_string()),
-    };
+    }
+}
+
+async fn sessions(gateway: &Gateway, pod: RunningPod) -> gw::RunningWorkspace {
+    let listed = listed(gateway, &pod.relay).await;
     let (sessions, unreachable) = match listed {
         Ok(sessions) => (sessions.into_iter().map(Into::into).collect(), None),
         Err(error) => {
@@ -469,6 +487,24 @@ mod tests {
                 prompt: marked("aide", "look at the issues")
             })
         );
+    }
+
+    #[test]
+    fn a_secretarys_heartbeat_stays_a_heartbeat_and_its_own() {
+        let heartbeat = ScheduleSpec {
+            task: Task::Heartbeat {
+                prompt: "look around".into(),
+            },
+            ..prompt_spec("")
+        };
+        let saved = secretary_spec("aide", heartbeat).map_err(|status| status.code());
+        assert_eq!(
+            saved.clone().map(|spec| spec.task),
+            Ok(Task::Heartbeat {
+                prompt: marked("aide", "look around")
+            })
+        );
+        assert_eq!(saved.map(|spec| made_by(&info(spec), "aide")), Ok(true));
     }
 
     #[rstest]

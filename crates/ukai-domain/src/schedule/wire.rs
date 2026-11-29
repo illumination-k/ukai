@@ -17,6 +17,7 @@ impl From<Task> for gw::Task {
         let kind = match task {
             Task::Command { command } => gw::task::Kind::Command(command),
             Task::Prompt { prompt } => gw::task::Kind::Prompt(prompt),
+            Task::Heartbeat { prompt } => gw::task::Kind::Heartbeat(prompt),
         };
         Self { kind: Some(kind) }
     }
@@ -29,6 +30,7 @@ impl TryFrom<gw::Task> for Task {
         match task.kind.ok_or(Malformed("task"))? {
             gw::task::Kind::Command(command) => Ok(Self::Command { command }),
             gw::task::Kind::Prompt(prompt) => Ok(Self::Prompt { prompt }),
+            gw::task::Kind::Heartbeat(prompt) => Ok(Self::Heartbeat { prompt }),
         }
     }
 }
@@ -223,6 +225,7 @@ mod tests {
     #[case::succeeded(Task::Command { command: "true".into() }, Outcome::Succeeded)]
     #[case::stopped(Task::Command { command: "sleep 9".into() }, Outcome::Stopped)]
     #[case::interrupted(Task::Prompt { prompt: "p".into() }, Outcome::Interrupted)]
+    #[case::heartbeat(Task::Heartbeat { prompt: "look".into() }, Outcome::Succeeded)]
     fn a_schedule_crosses_the_wire_unchanged(#[case] task: Task, #[case] outcome: Outcome) {
         let info = info(task, outcome);
         assert_eq!(

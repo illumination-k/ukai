@@ -8,6 +8,7 @@ use std::pin::Pin;
 
 use serde_json::{Value, json};
 use ukai_acp::secretary::{SecretaryEndpoint, SecretaryError};
+use ukai_domain::heartbeat::OK as HEARTBEAT_OK;
 use ukai_domain::schedule::{Outcome, ScheduleInfo, ScheduleSpec, Task};
 use ukai_domain::secretary::{SUMMARY_CHARS, TRANSCRIPT_DEFAULT, clip, unmarked};
 use ukai_proto::gateway::v1 as gw;
@@ -156,7 +157,16 @@ pub fn instructions() -> String {
          cannot see earlier runs or this conversation: write the prompt to stand alone, and \
          keep what must carry over in knowledge. Give `utc_offset_minutes` as the user's \
          offset from UTC (540 for JST); ask the user when you do not know it. A schedule \
-         runs prompts only, never commands. You may change (`{UPDATE_SCHEDULE}`) or remove \
+         runs prompts only, never commands.\n\
+         - A heartbeat is a schedule with `heartbeat: true`: its prompt comes to an agent's \
+         standing session — the one last prompted, for you this conversation — instead of a \
+         new session, so you wake knowing what the user asked you to watch. Offer one for \
+         yourself when the user wants you to keep an eye on something. A heartbeat's prompt \
+         is marked as one, not as the user's: look at what it asks (and at \
+         `{LIST_WORKSPACES}`), tell the user only what needs them or what they asked to \
+         hear, and when there is nothing, reply with only `{HEARTBEAT_OK}`. A beat is \
+         skipped while your turn is running.\n\
+         - You may change (`{UPDATE_SCHEDULE}`) or remove \
          (`{DELETE_SCHEDULE}`) only the schedules you created; the others are the user's. \
          Tell the user what you scheduled and when it first runs."
     )
@@ -256,6 +266,10 @@ fn schedule_properties(agent: &Value, prompt: &Value) -> Value {
             "description": "The user's offset from UTC in minutes, e.g. 540 for JST."
         },
         "prompt": prompt,
+        "heartbeat": {
+            "type": "boolean",
+            "description": "True for a heartbeat: each run sends the prompt to the agent's standing session (the one last prompted, yours being this conversation) instead of a new session. False if not given."
+        },
         "enabled": { "type": "boolean", "description": "Whether it runs; true if not given." }
     })
 }
@@ -410,13 +424,22 @@ fn given_offset(arguments: &Value) -> Result<Option<i32>, String> {
     }
 }
 
-fn given_enabled(arguments: &Value) -> Result<Option<bool>, String> {
-    match arguments.get("enabled") {
+fn given_flag(arguments: &Value, name: &str) -> Result<Option<bool>, String> {
+    match arguments.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value
             .as_bool()
             .map(Some)
-            .ok_or_else(|| "`enabled` is true or false.".to_owned()),
+            .ok_or_else(|| format!("`{name}` is true or false.")),
+    }
+}
+
+/// `prompt` as the task of a heartbeat or of a run in a session of its own.
+fn prompt_task(prompt: String, heartbeat: bool) -> Task {
+    if heartbeat {
+        Task::Heartbeat { prompt }
+    } else {
+        Task::Prompt { prompt }
     }
 }
 
@@ -427,10 +450,11 @@ async fn create_schedule(secretary: &dyn Secretary, arguments: &Value) -> Result
         cron: text(arguments, "cron")?.to_owned(),
         utc_offset_minutes: given_offset(arguments)?
             .ok_or_else(|| "Give `utc_offset_minutes`.".to_owned())?,
-        task: Task::Prompt {
-            prompt: text(arguments, "prompt")?.to_owned(),
-        },
-        enabled: given_enabled(arguments)?.unwrap_or(true),
+        task: prompt_task(
+            text(arguments, "prompt")?.to_owned(),
+            given_flag(arguments, "heartbeat")?.unwrap_or(false),
+        ),
+        enabled: given_flag(arguments, "enabled")?.unwrap_or(true),
     };
     let change = secretary
         .save_schedule(agent, "", spec.into())
@@ -462,13 +486,22 @@ async fn update_schedule(secretary: &dyn Secretary, arguments: &Value) -> Result
     if let Some(minutes) = given_offset(arguments)? {
         spec.utc_offset_minutes = minutes;
     }
-    if let Some(enabled) = given_enabled(arguments)? {
+    if let Some(enabled) = given_flag(arguments, "enabled")? {
         spec.enabled = enabled;
     }
-    if let Some(prompt) = given_text(arguments, "prompt")? {
-        spec.task = Task::Prompt {
-            prompt: prompt.to_owned(),
+    let prompt = given_text(arguments, "prompt")?;
+    let heartbeat = given_flag(arguments, "heartbeat")?;
+    if prompt.is_some() || heartbeat.is_some() {
+        // What is not given stays: the prompt, and where it goes.
+        let (was, was_heartbeat) = match spec.task {
+            Task::Prompt { prompt } => (prompt, false),
+            Task::Heartbeat { prompt } => (prompt, true),
+            Task::Command { command } => (command, false),
         };
+        spec.task = prompt_task(
+            prompt.map_or(was, str::to_owned),
+            heartbeat.unwrap_or(was_heartbeat),
+        );
     }
     let change = secretary
         .save_schedule(agent, id, spec.into())
@@ -566,16 +599,23 @@ fn show_schedules(schedules: &[gw::ScheduleInfo]) -> String {
             (true, None) => text.push_str(", never due"),
         }
         let (author, task) = match &spec.task {
-            Task::Prompt { prompt } => match unmarked(prompt) {
-                Some((secretary, prompt)) => (
-                    format!("created by secretary `{secretary}`"),
-                    format!("prompt: {prompt}"),
-                ),
-                None => (
-                    "created by the user".to_owned(),
-                    format!("prompt: {prompt}"),
-                ),
-            },
+            Task::Prompt { prompt } | Task::Heartbeat { prompt } => {
+                let kind = if matches!(spec.task, Task::Heartbeat { .. }) {
+                    "heartbeat"
+                } else {
+                    "prompt"
+                };
+                match unmarked(prompt) {
+                    Some((secretary, prompt)) => (
+                        format!("created by secretary `{secretary}`"),
+                        format!("{kind}: {prompt}"),
+                    ),
+                    None => (
+                        "created by the user".to_owned(),
+                        format!("{kind}: {prompt}"),
+                    ),
+                }
+            }
             Task::Command { command } => (
                 "created by the user".to_owned(),
                 format!("command: {command}"),
@@ -807,6 +847,7 @@ mod tests {
                 waiting: true,
                 last_prompt: Some("fix\nthe build".into()),
                 last_reply: None,
+                prompted: None,
                 background: 2,
             }],
             unreachable: None,
@@ -987,6 +1028,7 @@ mod tests {
     #[rstest::rstest]
     #[case::no_offset(json!({ "agent": "a", "name": "n", "cron": "@daily", "prompt": "p" }), "Give `utc_offset_minutes`.")]
     #[case::offset_not_a_number(json!({ "agent": "a", "name": "n", "cron": "@daily", "utc_offset_minutes": "JST", "prompt": "p" }), "`utc_offset_minutes` is a whole number of minutes, e.g. 540 for JST.")]
+    #[case::heartbeat_not_a_flag(json!({ "agent": "a", "name": "n", "cron": "@daily", "utc_offset_minutes": 0, "prompt": "p", "heartbeat": "yes" }), "`heartbeat` is true or false.")]
     #[case::enabled_not_a_flag(json!({ "agent": "a", "name": "n", "cron": "@daily", "utc_offset_minutes": 0, "prompt": "p", "enabled": "yes" }), "`enabled` is true or false.")]
     #[case::no_prompt(json!({ "agent": "a", "name": "n", "cron": "@daily", "utc_offset_minutes": 0 }), "Give `prompt`.")]
     #[case::refused(json!({ "agent": "a", "name": "n", "cron": "bad", "utc_offset_minutes": 0, "prompt": "p" }), "The gateway refused it: the cron pattern is not valid; no name")]
@@ -1031,6 +1073,59 @@ mod tests {
                 ..spec(&ukai_domain::secretary::marked("aide", "triage"))
             }
         );
+    }
+
+    #[tokio::test]
+    async fn creates_a_heartbeat_when_asked() {
+        let fake = Fake::default();
+        let arguments = json!({
+            "agent": "aide", "name": "Triage", "cron": "0 9 * * *",
+            "utc_offset_minutes": 540, "prompt": "look around", "heartbeat": true
+        });
+        assert!(matches!(
+            call(&fake, CREATE_SCHEDULE, &arguments).await,
+            Some(Ok(_))
+        ));
+        assert_eq!(
+            fake.saved.borrow()[0].2.task,
+            Task::Heartbeat {
+                prompt: "look around".into()
+            }
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::the_prompt(
+        json!({ "prompt": "look again" }),
+        Task::Heartbeat { prompt: "look again".into() }
+    )]
+    #[case::where_it_goes(
+        json!({ "heartbeat": false }),
+        Task::Prompt { prompt: "look around".into() }
+    )]
+    #[case::neither(json!({ "enabled": false }), Task::Heartbeat { prompt: "look around".into() })]
+    #[tokio::test]
+    async fn an_update_of_a_heartbeat_changes_only_what_is_given(
+        #[case] mut arguments: Value,
+        #[case] expected: Task,
+    ) {
+        let heartbeat = ScheduleSpec {
+            task: Task::Heartbeat {
+                prompt: "look around".into(),
+            },
+            ..spec("")
+        };
+        let fake = Fake {
+            schedules: vec![schedule("aide", "s1", heartbeat).into()],
+            ..Fake::default()
+        };
+        arguments["agent"] = json!("aide");
+        arguments["id"] = json!("s1");
+        assert!(matches!(
+            call(&fake, UPDATE_SCHEDULE, &arguments).await,
+            Some(Ok(_))
+        ));
+        assert_eq!(fake.saved.borrow()[0].2.task, expected);
     }
 
     #[tokio::test]

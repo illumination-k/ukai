@@ -39,6 +39,15 @@ pub struct NoteSpec {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub on_demand: bool,
+    /// Where what the note says comes from, when that is outside the
+    /// repositories: the URLs of the papers, releases, issues, and pages a
+    /// reader can check it against.
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub sources: Vec<String>,
 }
 
 /// Who last wrote a note.
@@ -235,6 +244,7 @@ mod tests {
                 body: "Set `GGML_NATIVE=OFF`.".into(),
                 tags: vec!["build".into()],
                 on_demand: false,
+                sources: Vec::new(),
             },
             revision: 3,
             updated: 1,

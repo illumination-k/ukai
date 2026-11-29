@@ -67,6 +67,30 @@ pub struct KubernetesAgent {
     /// workspaces' sessions (see "秘書" in `docs/design.md`).
     #[serde(default)]
     pub secretary: bool,
+    /// The agent is a researcher: it gathers what bears on the project
+    /// from outside it (see "調査係" in `docs/design.md`).
+    #[serde(default)]
+    pub researcher: bool,
+    /// MCP servers the agent starts with every session, beside ukai's own,
+    /// by name: how it reaches services outside the pod.
+    #[serde(default)]
+    pub mcp_servers: BTreeMap<String, McpServer>,
+}
+
+/// A stdio MCP server in the agent's image, started by the agent in its
+/// own container.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpServer {
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Plain environment of the server.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    /// Environment of the server from Secrets, as `<secret>/<key>`.
+    #[serde(default)]
+    pub secret_env: BTreeMap<String, String>,
 }
 
 impl KubernetesAgent {
@@ -225,6 +249,13 @@ pub enum Problem {
     InvalidKnowledgeScope { context: String, value: String },
     #[error("{context}: label `{key}` is the gateway's own")]
     ReservedLabel { context: String, key: String },
+    #[error(
+        "{context}: `{name}` cannot name an MCP server: letters, digits, `-` and `_`, at most {} of them, and not `ukai`",
+        ukai_domain::mcp_servers::NAME_MAX
+    )]
+    InvalidMcpServerName { context: String, name: String },
+    #[error("{context}: an agent is a secretary or a researcher, not both")]
+    RoleConflict { context: String },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -275,10 +306,38 @@ fn validate(context: &str, agent: &KubernetesAgent, problems: &mut Vec<Problem>)
             });
         }
     }
+    if agent.secretary && agent.researcher {
+        // One reads the user's sessions and the other reads the open web:
+        // what the second is told to do must not reach what the first can.
+        problems.push(Problem::RoleConflict {
+            context: context.to_owned(),
+        });
+    }
+    for (name, server) in &agent.mcp_servers {
+        if !ukai_domain::mcp_servers::valid_name(name) {
+            problems.push(Problem::InvalidMcpServerName {
+                context: format!("{context}.mcp_servers"),
+                name: name.clone(),
+            });
+        }
+        if server.command.trim().is_empty() {
+            problems.push(Problem::Empty {
+                context: format!("{context}.mcp_servers.{name}.command"),
+            });
+        }
+    }
     let secrets = agent
         .secret_env
         .iter()
         .map(|(name, value)| (format!("{context}.secret_env.{name}"), value))
+        .chain(agent.mcp_servers.iter().flat_map(|(server, declared)| {
+            declared.secret_env.iter().map(move |(name, value)| {
+                (
+                    format!("{context}.mcp_servers.{server}.secret_env.{name}"),
+                    value,
+                )
+            })
+        }))
         .chain(
             agent
                 .workspace

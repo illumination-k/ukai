@@ -97,6 +97,7 @@ impl Service {
                 body: body.into(),
                 tags: vec!["e2e".into()],
                 on_demand: false,
+                sources: Vec::new(),
             }),
             base_revision: base,
             commit: None,
@@ -124,6 +125,7 @@ fn write(body: &str, base: u64) -> NoteWrite {
             body: body.into(),
             tags: vec!["e2e".into(), "a-person".into()],
             on_demand: true,
+            sources: vec!["https://example.com/e2e".into()],
         },
         base_revision: base,
         commit: None,
@@ -142,6 +144,7 @@ async fn a_person_writes_reads_and_deletes_a_note_through_the_gateway() {
     assert_eq!(note.revision, 1);
     assert!(!note.awaits_review(), "a person's write is approved");
     assert_eq!(note.spec.tags, ["a-person", "e2e"]);
+    assert_eq!(note.spec.sources, ["https://example.com/e2e"]);
 
     let listing = notes.list().await.unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(listing.scope, SCOPE);

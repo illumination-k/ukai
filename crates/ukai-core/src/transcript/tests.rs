@@ -66,6 +66,7 @@ fn history_lists_other_sessions_newest_first() {
 #[case::first_prompt(vec![user_said("\n fix the build \nplease"), user_said("and the docs")], Some("fix the build"))]
 #[case::named(vec![user_said("fix the build"), named(Some(" Build fix "))], Some("Build fix"))]
 #[case::secretarys_prompt(vec![user_said(&ukai_domain::secretary::marked("aide", "fix #123"))], Some("fix #123"))]
+#[case::heartbeats_prompt(vec![user_said(&ukai_domain::heartbeat::marked("Beat", "look around"))], Some("look around"))]
 #[case::renamed(vec![named(Some("a")), named(Some("b"))], Some("b"))]
 #[case::blank_name(vec![user_said("fix the build"), named(Some("  "))], Some("fix the build"))]
 #[case::name_taken_back(vec![user_said("fix the build"), named(Some("a")), named(None)], Some("fix the build"))]

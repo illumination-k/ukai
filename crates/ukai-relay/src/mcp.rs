@@ -45,6 +45,11 @@
 //! tools that read the other workspaces' sessions and prompt them
 //! ([`secretary`]).
 //!
+//! In a researcher's pod (see "調査係" in `docs/design.md`), it tells the
+//! agent how a run of research goes ([`researcher`]), and the relay adds
+//! the MCP servers `gateway.toml` declares for the agent beside this one
+//! ([`declared_servers`]).
+//!
 //! The protocol is newline-delimited JSON-RPC on stdin/stdout; [`handle`]
 //! answers one message and does no I/O beyond reading the checkout and
 //! asking [`Notes`].
@@ -56,7 +61,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_domain::knowledge::NoteSummary;
-use ukai_domain::knowledge::TAGS_MAX;
+use ukai_domain::knowledge::{SOURCES_MAX, TAGS_MAX};
 
 /// The server's name in `mcpServers`; agents prefix its tools with it.
 pub const SERVER_NAME: &str = "ukai";
@@ -85,6 +90,65 @@ pub const SESSION_CHANGES: usize = 8;
 /// The environment variable the server reads the relay's token from, which
 /// it shows the gateway to reach the knowledge of this pod's project.
 pub const TOKEN_ENV: &str = "UKAI_RELAY_TOKEN";
+
+/// What the agent behind the relay is there for, which decides what its
+/// MCP server offers and tells it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Role {
+    /// It works in the checkout: the default.
+    #[default]
+    Worker,
+    /// It keeps track of the other workspaces and hands them work.
+    Secretary,
+    /// It gathers what bears on the project from outside it.
+    Researcher,
+}
+
+impl Role {
+    /// The role the relay's flags name; a secretary's when both are given,
+    /// which `gateway.toml` refuses.
+    pub fn of(secretary: bool, researcher: bool) -> Self {
+        match (secretary, researcher) {
+            (true, _) => Role::Secretary,
+            (false, true) => Role::Researcher,
+            (false, false) => Role::Worker,
+        }
+    }
+
+    /// Whether the agent changes the checkout, and so is told about
+    /// showing servers, reviewing its changes, and running flows.
+    pub fn works_in_checkout(self) -> bool {
+        self == Role::Worker
+    }
+}
+
+/// The ACP `mcpServers` entries for the servers `text` declares
+/// (`ukai_domain::mcp_servers`, as the gateway wrote them into the pod),
+/// with their secrets read through `lookup`. What cannot be read is left
+/// out and logged by name, never by value.
+pub fn declared_servers(text: &str, lookup: impl Fn(&str) -> Option<String>) -> Vec<Value> {
+    let declared = match ukai_domain::mcp_servers::parse(text) {
+        Ok(declared) => declared,
+        Err(error) => {
+            tracing::warn!(%error, "cannot read the MCP servers declared for this agent");
+            return Vec::new();
+        }
+    };
+    declared
+        .iter()
+        .map(|server| {
+            let (entry, missing) = server.entry(&lookup);
+            if !missing.is_empty() {
+                tracing::warn!(
+                    server = %server.name,
+                    variables = ?missing,
+                    "an MCP server starts without secrets the pod was not given"
+                );
+            }
+            entry
+        })
+        .collect()
+}
 
 /// Record that the MCP servers given `key` serve `session`, for them to
 /// read from `file`.
@@ -129,6 +193,8 @@ pub struct Session {
     /// How the tools that run ayaito flows are offered; without it they
     /// are not.
     flows: Option<flows::Offer>,
+    /// The agent is a researcher, and is told how a run of research goes.
+    researcher: bool,
 }
 
 impl Default for Session {
@@ -147,7 +213,15 @@ impl Session {
             publishing: None,
             secretary: None,
             flows: None,
+            researcher: false,
         }
+    }
+
+    /// Tell the agent how a researcher works.
+    #[must_use]
+    pub fn with_researcher(mut self) -> Self {
+        self.researcher = true;
+        self
     }
 
     /// Offer the secretary's tools.
@@ -230,8 +304,10 @@ pub struct Gateway {
 /// ask for its servers to be shown, recorded in that file; with `review`, it
 /// can review its changes, kept in that file. With `sessions` and a
 /// gateway, it can publish reports for its session, which it finds in that
-/// file. With `flows`, it can run ayaito flows in the checkout.
-#[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
+/// file. With `flows`, it can run ayaito flows in the checkout. A
+/// secretary's `role` offers its tools, which need the gateway; a
+/// researcher's tells it its procedure.
+#[allow(clippy::too_many_arguments)]
 pub fn server_entry(
     program: &Path,
     root: &Path,
@@ -239,7 +315,7 @@ pub fn server_entry(
     previews: Option<&Path>,
     review: Option<&Path>,
     sessions: Option<&Path>,
-    secretary: bool,
+    role: Role,
     flows: bool,
 ) -> Value {
     let mut args = vec![
@@ -259,11 +335,14 @@ pub fn server_entry(
     if flows {
         args.push(json!("--flows"));
     }
+    if role == Role::Researcher {
+        args.push(json!("--researcher"));
+    }
     let mut env = Vec::new();
     if let Some(gateway) = gateway {
         args.extend([json!("--gateway"), json!(gateway.url)]);
         env.push(json!({ "name": TOKEN_ENV, "value": gateway.token }));
-        if secretary {
+        if role == Role::Secretary {
             args.push(json!("--secretary"));
         }
     }
@@ -278,7 +357,9 @@ pub fn server_entry(
 /// Serve MCP on stdin/stdout for the checkout at `root` until stdin closes,
 /// with the knowledge at `notes` when there is a gateway to keep it,
 /// previews recorded in `previews` and the review kept in `review` when the
-/// relay reads them, and the tools that run flows with `flows`.
+/// relay reads them, the tools that run flows with `flows`, and a
+/// researcher's procedure with `researcher`.
+#[allow(clippy::too_many_arguments)]
 pub async fn serve(
     root: &Path,
     notes: Option<KnowledgeEndpoint>,
@@ -287,6 +368,7 @@ pub async fn serve(
     publishing: Option<Publishing>,
     secretary: Option<Box<dyn secretary::Secretary>>,
     flows: Option<flows::Offer>,
+    researcher: bool,
 ) -> io::Result<()> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
@@ -304,6 +386,7 @@ pub async fn serve(
         session = session.with_secretary(secretary);
     }
     session.flows = flows;
+    session.researcher = researcher;
     while let Some(line) = lines.next_line().await? {
         if line.trim().is_empty() {
             continue;
@@ -364,6 +447,7 @@ pub async fn handle<N: Notes>(
                         + &session.review.as_ref().map(|_| review_instructions(root)).unwrap_or_default()
                         + &session.secretary.as_ref().map(|_| secretary::instructions()).unwrap_or_default()
                         + &session.flows.as_ref().map(flows::instructions).unwrap_or_default()
+                        + &(if session.researcher { researcher::instructions(root, notes.is_some()) } else { String::new() })
                 }),
             )
         }
@@ -549,6 +633,12 @@ fn tools(knowledge: bool, previews: bool, review: bool, publish: bool) -> Vec<Va
                             "type": "boolean",
                             "description": "Leave the note out of what every session is shown, for sessions to find by tag when their task calls for it: research, background, and other notes most tasks do not need. Leave it out to keep the note's; a new note defaults to false."
                         },
+                        "sources": {
+                            "type": "array",
+                            "items": { "type": "string" },
+                            "maxItems": SOURCES_MAX,
+                            "description": "The `https://` URLs of what the note takes from outside the repositories: the paper, release, issue, or page, for the user to check before approving. Leave it out to keep the note's; a note about this project's own code has none."
+                        },
                         "revision": {
                             "type": "integer",
                             "minimum": 0,
@@ -651,6 +741,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 pub mod flows;
 mod knowledge;
 mod reports;
+pub mod researcher;
 mod review;
 pub mod secretary;
 

@@ -39,6 +39,7 @@ pub(super) fn TranscriptView(pane: PaneId) -> Element {
             transcript.queued.clone(),
         )
     });
+    let session = current;
     let current = current();
     use_lease(current.as_ref().map(|(_, _, lease)| lease));
     let Some((mut transcript, composer, _)) = current else {
@@ -62,7 +63,18 @@ pub(super) fn TranscriptView(pane: PaneId) -> Element {
                 );
                 spawn(async move {
                     while let Ok(following) = view.recv::<bool>().await {
-                        tail.write().follow(following, transcript.peek().entries.len());
+                        // The pane's session, and the transcript with it, is
+                        // replaced on a restart or a reconnect while the view
+                        // stays mounted: the one it was mounted with is gone.
+                        let entries = session
+                            .peek()
+                            .as_ref()
+                            .and_then(|(transcript, _, _)| {
+                                transcript.try_peek().ok().map(|t| t.entries.len())
+                            });
+                        if let Some(entries) = entries {
+                            tail.write().follow(following, entries);
+                        }
                     }
                 });
             },

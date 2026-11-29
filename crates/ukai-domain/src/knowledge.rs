@@ -37,6 +37,11 @@ pub const TAG_MAX: usize = 32;
 /// Most tags on one note: tags find notes, they do not describe them.
 pub const TAGS_MAX: usize = 8;
 
+/// Longest source, in bytes: a URL.
+pub const SOURCE_MAX: usize = 2048;
+/// Most sources on one note: a note is about one thing.
+pub const SOURCES_MAX: usize = 16;
+
 /// What can be wrong with a note; [`problems`] lists them all.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Problem {
@@ -62,6 +67,12 @@ pub enum Problem {
     LongTag(String),
     #[error("a note has at most {TAGS_MAX} tags")]
     TooManyTags,
+    #[error("the source `{0}` is not an `https://` or `http://` URL without a user name or spaces")]
+    InvalidSource(String),
+    #[error("a source is at most {SOURCE_MAX} bytes; one starting `{0}` is longer")]
+    LongSource(String),
+    #[error("a note has at most {SOURCES_MAX} sources")]
+    TooManySources,
     #[error("the {0} has a character that does not show (U+{1:04X}); remove it")]
     Invisible(Field, u32),
     #[error("the {0} looks like it holds a credential ({1}); never put one in a note")]
@@ -74,6 +85,7 @@ pub enum Field {
     Name,
     Description,
     Body,
+    Sources,
 }
 
 impl std::fmt::Display for Field {
@@ -82,6 +94,7 @@ impl std::fmt::Display for Field {
             Field::Name => "name",
             Field::Description => "description",
             Field::Body => "note",
+            Field::Sources => "sources",
         })
     }
 }
@@ -116,9 +129,21 @@ pub fn problems(name: &str, spec: &NoteSpec) -> Vec<Problem> {
     if spec.tags.len() > TAGS_MAX {
         problems.push(Problem::TooManyTags);
     }
+    for source in &spec.sources {
+        if source.len() > SOURCE_MAX {
+            problems.push(Problem::LongSource(source.chars().take(40).collect()));
+        } else if !is_source(source) {
+            problems.push(Problem::InvalidSource(source.clone()));
+        }
+    }
+    if spec.sources.len() > SOURCES_MAX {
+        problems.push(Problem::TooManySources);
+    }
+    let sources = spec.sources.join("\n");
     for (field, text) in [
         (Field::Description, spec.description.as_str()),
         (Field::Body, spec.body.as_str()),
+        (Field::Sources, sources.as_str()),
     ] {
         if let Some(c) = invisible(text) {
             problems.push(Problem::Invisible(field, u32::from(c)));
@@ -209,6 +234,43 @@ fn is_word(word: &str) -> bool {
         && !word.ends_with('-')
 }
 
+/// Whether `source` is a URL a reader can open: `https` or `http`, a host,
+/// no user name (which could be a credential), and nothing but printable
+/// ASCII that needs no quoting, so that what a reviewer sees is where it
+/// leads.
+fn is_source(source: &str) -> bool {
+    let Some(rest) = source
+        .strip_prefix("https://")
+        .or_else(|| source.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !authority.is_empty()
+        && !authority.contains('@')
+        && source.bytes().all(|b| b.is_ascii_graphic())
+        && !source.contains(['<', '>', '"', '`', '\\'])
+}
+
+/// The sources `text` lists, one per line or separated by spaces, as a
+/// note keeps them.
+pub fn parse_sources(text: &str) -> Vec<String> {
+    normalize_sources(text.split_whitespace().map(str::to_owned).collect())
+}
+
+/// `sources` as a note keeps them: trimmed, without empty ones, each once,
+/// in the order given, which may be by weight.
+pub fn normalize_sources(sources: Vec<String>) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    for source in sources {
+        let source = source.trim();
+        if !source.is_empty() && !kept.iter().any(|k| k == source) {
+            kept.push(source.to_owned());
+        }
+    }
+    kept
+}
+
 /// The tags `text` lists, separated by commas or spaces, as a note keeps
 /// them: in order, each once.
 pub fn parse_tags(text: &str) -> Vec<String> {
@@ -295,6 +357,7 @@ mod tests {
             body: body.into(),
             tags: Vec::new(),
             on_demand: false,
+            sources: Vec::new(),
         }
     }
 
@@ -317,6 +380,59 @@ mod tests {
     #[case::every_bad_tag(&["A", "b c"], vec![Problem::InvalidTag("A".into()), Problem::InvalidTag("b c".into())])]
     fn tag_problems(#[case] tags: &[&str], #[case] expected: Vec<Problem>) {
         assert_eq!(problems("n", &tagged(tags)), expected);
+    }
+
+    fn sourced(sources: &[&str]) -> NoteSpec {
+        NoteSpec {
+            sources: sources.iter().map(|source| (*source).to_owned()).collect(),
+            ..spec("d", "x")
+        }
+    }
+
+    #[rstest]
+    #[case::good(&["https://arxiv.org/abs/2401.01234", "http://example.com/a?b=c#d"], vec![])]
+    #[case::bare_host(&["https://example.com"], vec![])]
+    #[case::no_scheme(&["arxiv.org/abs/1"], vec![Problem::InvalidSource("arxiv.org/abs/1".into())])]
+    #[case::other_scheme(&["file:///etc/passwd"], vec![Problem::InvalidSource("file:///etc/passwd".into())])]
+    #[case::script(&["javascript:alert(1)"], vec![Problem::InvalidSource("javascript:alert(1)".into())])]
+    #[case::no_host(&["https:///x"], vec![Problem::InvalidSource("https:///x".into())])]
+    #[case::user(&["https://user:pass@example.com/"], vec![Problem::InvalidSource("https://user:pass@example.com/".into())])]
+    #[case::space(&["https://example.com/a b"], vec![Problem::InvalidSource("https://example.com/a b".into())])]
+    #[case::markup(&["https://example.com/\"><x"], vec![Problem::InvalidSource("https://example.com/\"><x".into())])]
+    #[case::not_ascii(&["https://ex\u{430}mple.com/"], vec![Problem::InvalidSource("https://ex\u{430}mple.com/".into())])]
+    #[case::long(
+        &[&*format!("https://example.com/{}", "a".repeat(SOURCE_MAX))],
+        vec![Problem::LongSource(format!("https://example.com/{}", "a".repeat(20)))]
+    )]
+    #[case::every_bad_source(&["a", "b"], vec![Problem::InvalidSource("a".into()), Problem::InvalidSource("b".into())])]
+    #[case::invisible(
+        &["https://example.com/\u{200B}"],
+        vec![Problem::InvalidSource("https://example.com/\u{200B}".into()), Problem::Invisible(Field::Sources, 0x200B)]
+    )]
+    #[case::secret(
+        &[&*format!("https://example.com/?token=ghp_{}", "a".repeat(36))],
+        vec![Problem::Secret(Field::Sources, "a GitHub token")]
+    )]
+    fn source_problems(#[case] sources: &[&str], #[case] expected: Vec<Problem>) {
+        assert_eq!(problems("n", &sourced(sources)), expected);
+    }
+
+    #[test]
+    fn a_note_has_only_so_many_sources() {
+        let sources: Vec<String> = (0..=SOURCES_MAX)
+            .map(|n| format!("https://example.com/{n}"))
+            .collect();
+        let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+        assert_eq!(problems("n", &sourced(&sources)), [Problem::TooManySources]);
+    }
+
+    #[rstest]
+    #[case::lines("https://a.example/1\nhttps://b.example/2", &["https://a.example/1", "https://b.example/2"])]
+    #[case::spaces("  https://a.example/1   https://b.example/2 ", &["https://a.example/1", "https://b.example/2"])]
+    #[case::duplicates("https://b.example/2 https://a.example/1 https://b.example/2", &["https://b.example/2", "https://a.example/1"])]
+    #[case::empty(" \n ", &[])]
+    fn parses_sources(#[case] text: &str, #[case] expected: &[&str]) {
+        assert_eq!(parse_sources(text), expected);
     }
 
     #[rstest]

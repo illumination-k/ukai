@@ -65,6 +65,9 @@ pub const PANE_ANNOTATION: &str = "ukai.dev/pane";
 /// The agent container's environment variable saying its agent is a
 /// secretary, for the relay to offer the secretary's tools.
 pub const SECRETARY_ENV: &str = "UKAI_SECRETARY";
+/// The agent container's environment variable saying its agent is a
+/// researcher, for the relay to tell it its role.
+pub const RESEARCHER_ENV: &str = "UKAI_RESEARCHER";
 /// The relay binary's path in the image named by [`job`]'s `relay_image`.
 const RELAY_IN_IMAGE: &str = "/usr/local/bin/ukai-relay";
 const RELAY_DIR: &str = "/ukai/bin";
@@ -233,6 +236,10 @@ pub fn job(plan: &Plan, runtime: &Runtime, relay_token: &str) -> Job {
     if agent.secretary {
         agent_env.push(env(SECRETARY_ENV, "true"));
     }
+    if agent.researcher {
+        agent_env.push(env(RESEARCHER_ENV, "true"));
+    }
+    agent_env.extend(mcp_servers_env(agent));
     agent_env.extend(agent.env.iter().map(|(name, value)| env(name, value)));
     agent_env.extend(secret_env(&agent.secret_env));
     if let Some(token) = github_token {
@@ -473,6 +480,42 @@ pub fn job(plan: &Plan, runtime: &Runtime, relay_token: &str) -> Job {
         }),
         status: None,
     }
+}
+
+/// The agent's MCP servers for the relay (`ukai_domain::mcp_servers`): the
+/// list, with each secret only named, then the variables Kubernetes fills
+/// from the Secrets.
+fn mcp_servers_env(agent: &KubernetesAgent) -> Vec<EnvVar> {
+    use ukai_domain::mcp_servers::{Declared, SERVERS_ENV, secret_var};
+    if agent.mcp_servers.is_empty() {
+        return Vec::new();
+    }
+    let mut secrets = Vec::new();
+    let declared: Vec<Declared> = agent
+        .mcp_servers
+        .iter()
+        .map(|(name, server)| Declared {
+            name: name.clone(),
+            command: server.command.clone(),
+            args: server.args.clone(),
+            env: server.env.clone(),
+            secret_env: server
+                .secret_env
+                .iter()
+                .filter_map(|(variable, value)| {
+                    let var = secret_var(secrets.len());
+                    secrets.push(secret_ref(&var, value)?);
+                    Some((variable.clone(), var))
+                })
+                .collect(),
+        })
+        .collect();
+    let mut vars = vec![env(
+        SERVERS_ENV,
+        &serde_json::to_string(&declared).unwrap_or_else(|_| "[]".to_owned()),
+    )];
+    vars.extend(secrets);
+    vars
 }
 
 fn expand_home(path: &str, home: &str) -> String {

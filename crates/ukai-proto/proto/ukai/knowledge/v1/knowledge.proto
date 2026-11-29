@@ -52,6 +52,9 @@ message NoteSpec {
   repeated string tags = 3;
   // Whether sessions are left to ask for the note rather than shown it.
   bool on_demand = 4;
+  // The URLs what the note says comes from, when that is outside the
+  // repositories.
+  repeated string sources = 5;
 }
 
 message Provenance {

@@ -42,6 +42,10 @@ pub struct SessionSummary {
     pub last_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply: Option<String>,
+    /// When it was last prompted, in Unix seconds; `None` for a session
+    /// only loaded since its relay started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompted: Option<i64>,
     /// How much it left running outside its turns and will hear the end
     /// of: the agent's background tasks, and flow runs it started.
     #[serde(default)]
@@ -118,6 +122,7 @@ mirror!(
         waiting,
         last_prompt,
         last_reply,
+        prompted,
         background,
     }
 );

@@ -442,6 +442,63 @@ fn the_pod_says_which_agent_and_pane_it_is() {
 }
 
 #[rstest]
+#[case::researcher("researcher = true", true)]
+#[case::not("", false)]
+fn only_a_researcher_is_told_it_is_one(#[case] extra: &str, #[case] told: bool) {
+    let job = json(&plan(extra));
+    let agent = container(&job, "/spec/template/spec/containers", "agent");
+    assert_eq!(env_names(agent).contains(&RESEARCHER_ENV), told);
+}
+
+#[test]
+fn mcp_servers_reach_the_relay_with_their_secrets_only_named() {
+    let extra = r#"
+        [agents.k.mcp_servers.arxiv]
+        command = "arxiv-mcp"
+        [agents.k.mcp_servers.github]
+        command = "github-mcp-server"
+        args = ["stdio"]
+        env = { GITHUB_TOOLSETS = "repos" }
+        secret_env = { GITHUB_PERSONAL_ACCESS_TOKEN = "scout-github/token" }
+    "#;
+    let job = json(&plan(extra));
+    let agent = container(&job, "/spec/template/spec/containers", "agent");
+    let var = |name: &str| {
+        agent["env"]
+            .as_array()
+            .and_then(|env| env.iter().find(|e| e["name"] == name))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let declared = var(ukai_domain::mcp_servers::SERVERS_ENV)["value"]
+        .as_str()
+        .and_then(|text| ukai_domain::mcp_servers::parse(text).ok())
+        .unwrap_or_default();
+    let names: Vec<&str> = declared.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["arxiv", "github"]);
+    assert_eq!(
+        declared.last().map(|s| s.secret_env.clone()),
+        Some(BTreeMap::from([(
+            "GITHUB_PERSONAL_ACCESS_TOKEN".to_owned(),
+            "UKAI_MCP_SECRET_0".to_owned()
+        )]))
+    );
+    assert_eq!(
+        var("UKAI_MCP_SECRET_0")["valueFrom"]["secretKeyRef"],
+        json!({ "name": "scout-github", "key": "token" })
+    );
+    // Nothing of the Secret is in the pod spec.
+    assert!(!job.to_string().contains("scout-github/token"));
+}
+
+#[test]
+fn an_agent_without_mcp_servers_is_given_none() {
+    let job = json(&plan(""));
+    let agent = container(&job, "/spec/template/spec/containers", "agent");
+    assert!(!env_names(agent).contains(&ukai_domain::mcp_servers::SERVERS_ENV));
+}
+
+#[rstest]
 #[case::secretary("secretary = true", true)]
 #[case::not("", false)]
 fn only_a_secretary_is_told_it_is_one(#[case] extra: &str, #[case] told: bool) {

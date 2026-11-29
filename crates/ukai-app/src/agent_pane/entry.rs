@@ -232,12 +232,29 @@ pub(super) fn EntryView(pane: PaneId, entry: Rc<Entry>) -> Element {
                     Attachments { attachments }
                 }
             },
-            None => rsx! {
-                div { class: "msg user",
-                    "{text}"
-                    Attachments { attachments }
-                }
+            None => match ukai_domain::heartbeat::unmarked(&text) {
+                // A heartbeat's prompt: said so, and folded, since it is the
+                // same every time.
+                Some((schedule, prompt)) => rsx! {
+                    details { class: "msg user from-heartbeat",
+                        summary { title: "Sent by the heartbeat schedule \"{schedule}\", not typed here",
+                            span { class: "from", "Heartbeat" }
+                            "{schedule}"
+                        }
+                        "{prompt}"
+                    }
+                },
+                None => rsx! {
+                    div { class: "msg user",
+                        "{text}"
+                        Attachments { attachments }
+                    }
+                },
             },
+        },
+        // A heartbeat that found nothing: a line, not a message.
+        Entry::Agent { text } if ukai_domain::heartbeat::is_quiet(&text) => rsx! {
+            div { class: "heartbeat-quiet", title: "{text}", "Heartbeat: nothing to report" }
         },
         Entry::Agent { text } => rsx! {
             AgentMessage { text }
