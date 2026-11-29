@@ -24,7 +24,10 @@ pub fn downmix(interleaved: &[f32], channels: usize) -> Vec<f32> {
 /// Linearly resample mono `samples` from `from` Hz to `to` Hz. Speech
 /// survives linear interpolation well enough for recognition.
 pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
-    if from == to || samples.is_empty() || from == 0 || to == 0 {
+    let Some(&last) = samples.last() else {
+        return Vec::new();
+    };
+    if from == to || from == 0 || to == 0 {
         return samples.to_vec();
     }
     let len = (samples.len() as u64 * u64::from(to) / u64::from(from)) as usize;
@@ -37,8 +40,8 @@ pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
             let index = position as usize;
             #[allow(clippy::cast_possible_truncation)]
             let fraction = (position - index as f64) as f32;
-            let current = samples[index.min(samples.len() - 1)];
-            let next = samples[(index + 1).min(samples.len() - 1)];
+            let current = samples.get(index).copied().unwrap_or(last);
+            let next = samples.get(index + 1).copied().unwrap_or(last);
             current + (next - current) * fraction
         })
         .collect()

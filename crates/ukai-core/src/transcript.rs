@@ -600,10 +600,10 @@ impl Transcript {
                     .iter()
                     .rposition(|entry| matches!(entry, Entry::User { .. }))
                     .map_or(0, |index| index + 1);
-                match entries[turn_start..]
-                    .iter_mut()
-                    .find(|entry| matches!(entry, Entry::Plan { .. }))
-                {
+                match entries.get_mut(turn_start..).and_then(|turn| {
+                    turn.iter_mut()
+                        .find(|entry| matches!(entry, Entry::Plan { .. }))
+                }) {
                     Some(Entry::Plan { items: current }) => *current = items,
                     _ => entries.push(Entry::Plan { items }),
                 }

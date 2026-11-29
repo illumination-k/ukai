@@ -24,8 +24,9 @@ impl Recall {
             None => return None,
         };
         let index = prompts.len().checked_sub(back + 1)?;
+        let prompt = prompts.get(index)?.clone();
         self.back = Some(back);
-        Some(prompts[index].clone())
+        Some(prompt)
     }
 
     /// The draft ↓ leaves: the prompt after the one recalled, or an empty
@@ -36,14 +37,22 @@ impl Recall {
             self.back = None;
             return Some(String::new());
         }
+        let prompt = prompts
+            .len()
+            .checked_sub(back)
+            .and_then(|index| prompts.get(index))?
+            .clone();
         self.back = Some(back - 1);
-        Some(prompts[prompts.len() - back].clone())
+        Some(prompt)
     }
 
     /// How far back the draft is, if it is still the prompt recalled.
     fn browsing(&mut self, prompts: &[String], draft: &str) -> Option<usize> {
         let back = self.back?;
-        let current = prompts.len().checked_sub(back + 1).map(|i| &prompts[i]);
+        let current = prompts
+            .len()
+            .checked_sub(back + 1)
+            .and_then(|i| prompts.get(i));
         if current.is_some_and(|prompt| prompt == draft) {
             Some(back)
         } else {

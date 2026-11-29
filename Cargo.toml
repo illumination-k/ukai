@@ -98,8 +98,16 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 print_stdout = "deny"
 print_stderr = "deny"
+# ukai's own code never panics: a panic on the UI thread ends the app. Tests
+# may (clippy.toml); a dependency still can, and `crash.log` records it.
 unwrap_used = "deny"
 expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+string_slice = "deny"
 
 # Dioxus desktop pulls in a lot of dependencies; optimizing them keeps the dev
 # build's webview responsive without slowing incremental rebuilds of our crates.

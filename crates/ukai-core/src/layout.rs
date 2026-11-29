@@ -99,7 +99,16 @@ impl Layout {
     }
 
     pub fn active_tab(&self) -> &Tab {
-        &self.tabs[self.active]
+        // An empty tree in case `active` is out of range, which `check` rules
+        // out for a layout read back from disk.
+        static NO_TAB: Tab = Tab {
+            root: Node::Split {
+                direction: Direction::Horizontal,
+                children: Vec::new(),
+                sizes: Vec::new(),
+            },
+        };
+        self.tabs.get(self.active).unwrap_or(&NO_TAB)
     }
 
     pub fn focused(&self) -> PaneId {
@@ -168,8 +177,10 @@ impl Layout {
     /// display order (before it when negative), wrapping around.
     pub fn step_focus(&mut self, step: isize) {
         let panes = self.active_tab().root.panes();
-        if let Some(at) = panes.iter().position(|&pane| pane == self.focused) {
-            self.focused = panes[wrap(at, step, panes.len())];
+        if let Some(at) = panes.iter().position(|&pane| pane == self.focused)
+            && let Some(&pane) = panes.get(wrap(at, step, panes.len()))
+        {
+            self.focused = pane;
         }
     }
 
@@ -202,7 +213,7 @@ impl Layout {
     pub fn split(&mut self, pane: PaneId, direction: Direction) -> Option<PaneId> {
         let tab = self.tab_of(pane)?;
         let new = self.alloc();
-        let root = &mut self.tabs[tab].root;
+        let root = &mut self.tabs.get_mut(tab)?.root;
         root.insert_beside(pane, new, direction, true);
         normalize_in_place(root);
         self.active = tab;
@@ -216,7 +227,9 @@ impl Layout {
         let Some(tab) = self.tab_of(pane) else {
             return false;
         };
-        let order = self.tabs[tab].root.panes();
+        let Some(order) = self.tabs.get(tab).map(|tab| tab.root.panes()) else {
+            return false;
+        };
         let Some(position) = order.iter().position(|id| *id == pane) else {
             return false;
         };
@@ -224,12 +237,16 @@ impl Layout {
             self.close_tab(tab);
             return true;
         }
-        let root = &mut self.tabs[tab].root;
+        let Some(Tab { root }) = self.tabs.get_mut(tab) else {
+            return false;
+        };
         root.remove(pane);
         normalize_in_place(root);
         self.contents.remove(&pane);
-        if self.focused == pane {
-            self.focused = order[if position == 0 { 1 } else { position - 1 }];
+        if self.focused == pane
+            && let Some(&next) = order.get(if position == 0 { 1 } else { position - 1 })
+        {
+            self.focused = next;
         }
         true
     }
@@ -242,16 +259,20 @@ impl Layout {
         if !share.is_finite() {
             return false;
         }
-        let Some(Node::Split { sizes, .. }) = self.tabs[self.active].root.at_mut(path) else {
+        let Some(Node::Split { sizes, .. }) = self
+            .tabs
+            .get_mut(self.active)
+            .and_then(|tab| tab.root.at_mut(path))
+        else {
             return false;
         };
-        if index + 1 >= sizes.len() {
+        let Some([first, second, ..]) = sizes.get_mut(index..) else {
             return false;
-        }
+        };
         let share = share.clamp(MIN_SHARE, 1.0 - MIN_SHARE);
-        let total = sizes[index] + sizes[index + 1];
-        sizes[index] = total * share;
-        sizes[index + 1] = total * (1.0 - share);
+        let total = *first + *second;
+        *first = total * share;
+        *second = total * (1.0 - share);
         true
     }
 
@@ -262,10 +283,9 @@ impl Layout {
         if pane == target || self.tab_of(target).is_none() || self.detach(pane).is_none() {
             return false;
         }
-        let Some(tab) = self.tab_of(target) else {
+        let Some(Tab { root }) = self.tab_of(target).and_then(|tab| self.tabs.get_mut(tab)) else {
             return false;
         };
-        let root = &mut self.tabs[tab].root;
         root.insert_beside(target, pane, side.direction(), side.after());
         normalize_in_place(root);
         self.focus(pane);
@@ -312,7 +332,14 @@ impl Layout {
             Some(Some(closed)) if closed < index => index - 1,
             _ => index,
         };
-        let root = &mut self.tabs[index].root;
+        let Some(Tab { root }) = self.tabs.get_mut(index) else {
+            // The index was checked above; keep the pane in a tab regardless.
+            self.tabs.push(Tab {
+                root: Node::Pane(pane),
+            });
+            self.focus(pane);
+            return true;
+        };
         let taken = std::mem::replace(root, Node::Pane(pane));
         *root = Node::Split {
             direction: Direction::Horizontal,
@@ -383,7 +410,7 @@ impl Layout {
     /// the closed tab had, if any. Focus is left for the caller to place.
     fn detach(&mut self, pane: PaneId) -> Option<Option<usize>> {
         let tab = self.tab_of(pane)?;
-        let root = &mut self.tabs[tab].root;
+        let root = &mut self.tabs.get_mut(tab)?.root;
         if *root == Node::Pane(pane) {
             self.tabs.remove(tab);
             if self.active > tab || self.active == self.tabs.len() {

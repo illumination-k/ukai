@@ -14,10 +14,9 @@ pub fn session_label(past: &PastSession) -> Option<&str> {
 pub fn updated_label(updated_at: &str) -> String {
     let bytes = updated_at.as_bytes();
     let shaped = bytes.len() >= 16
-        && bytes[4] == b'-'
-        && bytes[7] == b'-'
-        && bytes[10] == b'T'
-        && bytes[13] == b':';
+        && [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':')]
+            .into_iter()
+            .all(|(at, byte)| bytes.get(at) == Some(&byte));
     // What an agent sends may hold a character that straddles a cut.
     match (updated_at.get(..10), updated_at.get(11..16)) {
         (Some(date), Some(time)) if shaped => format!("{date} {time}"),

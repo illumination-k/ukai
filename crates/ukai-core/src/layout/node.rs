@@ -110,9 +110,10 @@ impl Node {
                     && let Some(index) = children
                         .iter()
                         .position(|c| matches!(c, Node::Pane(id) if *id == target))
+                    && let Some(size) = sizes.get_mut(index)
                 {
-                    let half = sizes[index] / 2.0;
-                    sizes[index] = half;
+                    let half = *size / 2.0;
+                    *size = half;
                     let at = if after { index + 1 } else { index };
                     sizes.insert(at, half);
                     children.insert(at, Node::Pane(new));

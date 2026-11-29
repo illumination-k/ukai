@@ -262,9 +262,9 @@ pub fn repository_key(git: &str) -> String {
     };
     let rest = rest.split(['?', '#']).next().unwrap_or(rest);
     // Credentials or a user name before the host.
-    let authority = &rest[..rest.find('/').unwrap_or(rest.len())];
+    let authority = rest.split('/').next().unwrap_or(rest);
     let rest = match authority.rfind('@') {
-        Some(at) => &rest[at + 1..],
+        Some(at) => rest.get(at + 1..).unwrap_or(rest),
         None => rest,
     };
     // scp-like `host:path`, which has no scheme.

@@ -488,7 +488,9 @@ pub fn view(graph: &Graph, events: &[RunEvent]) -> RunView {
     // `run` records nothing for the node it was given: a group without
     // events is as far as its members are.
     for index in (0..rows.len()).rev() {
-        let (row, _, _) = &rows[index];
+        let Some((row, _, _)) = rows.get(index) else {
+            continue;
+        };
         let named = by_id
             .get(row.id.as_str())
             .and_then(|node| node.name.as_deref());
@@ -503,7 +505,10 @@ pub fn view(graph: &Graph, events: &[RunEvent]) -> RunView {
         if members.is_empty() {
             continue;
         }
-        rows[index].0.status = group_status(&members);
+        let status = group_status(&members);
+        if let Some((row, _, _)) = rows.get_mut(index) {
+            row.status = status;
+        }
     }
 
     let usd = events
@@ -610,7 +615,7 @@ fn detail(
         .flat_map(|edge| &edge.wraps);
     let before = detail.len();
     for wrap in wraps {
-        if !detail[before..].contains(wrap) {
+        if !detail.iter().skip(before).any(|added| added == wrap) {
             detail.push(wrap.clone());
         }
     }

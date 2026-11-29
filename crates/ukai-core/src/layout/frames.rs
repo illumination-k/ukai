@@ -124,7 +124,8 @@ impl Recent {
         // or out of it changes.
         let next: Vec<Vec<PaneId>> = order
             .into_iter()
-            .map(|tab| layout.tabs[tab].root.panes())
+            .filter_map(|tab| layout.tabs.get(tab))
+            .map(|tab| tab.root.panes())
             .collect();
         let changed = next != self.0;
         self.0 = next;
@@ -149,14 +150,18 @@ impl Recent {
     /// and those shown most recently, `keep` in all.
     pub fn kept(&self, layout: &Layout, keep: usize) -> Vec<bool> {
         let mut kept = vec![false; layout.tabs.len()];
-        kept[layout.active] = true;
+        if let Some(active) = kept.get_mut(layout.active) {
+            *active = true;
+        }
         let mut count = 1;
         for seen in &self.0 {
             if count >= keep {
                 break;
             }
-            if let Some(tab) = Self::tab_of(layout, seen, |tab| kept[tab]) {
-                kept[tab] = true;
+            if let Some(tab) = Self::tab_of(layout, seen, |tab| kept.get(tab) == Some(&true))
+                && let Some(slot) = kept.get_mut(tab)
+            {
+                *slot = true;
                 count += 1;
             }
         }

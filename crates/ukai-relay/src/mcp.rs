@@ -213,7 +213,7 @@ fn git_head(root: &Path) -> Option<String> {
 
 /// MCP revisions this server can speak; what it uses (tools, instructions,
 /// text content) is the same in all of them.
-const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// Where the server reaches the knowledge of the project: the gateway's
 /// URL inside the cluster and the relay's token, which names the pod.

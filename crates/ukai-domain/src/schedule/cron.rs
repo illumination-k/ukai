@@ -199,7 +199,13 @@ impl Cron {
         let days = values(u64::from(self.days), 1, 31);
         let weekdays = values(u64::from(self.weekdays), 0, 6);
         let day_text = format!("on day {} of the month", list(&days, |v| v.to_string()));
-        let weekday_text = list(&weekdays, |v| WEEKDAY_NAMES[v as usize].to_owned());
+        let weekday_text = list(&weekdays, |v| {
+            WEEKDAY_NAMES
+                .get(v as usize)
+                .copied()
+                .unwrap_or_default()
+                .to_owned()
+        });
         let days_shown = days.len() < 31;
         let weekdays_shown = weekdays.len() < 7;
         match (days_shown, weekdays_shown) {
@@ -215,7 +221,14 @@ impl Cron {
         if months.len() < 12 {
             text.push_str(&format!(
                 ", in {}",
-                list(&months, |v| MONTH_NAMES[v as usize - 1].to_owned())
+                list(&months, |v| {
+                    (v as usize)
+                        .checked_sub(1)
+                        .and_then(|at| MONTH_NAMES.get(at))
+                        .copied()
+                        .unwrap_or_default()
+                        .to_owned()
+                })
             ));
         }
         text
@@ -230,18 +243,11 @@ fn values(bits: u64, min: u32, max: u32) -> Vec<u32> {
 /// `values` with runs of three or more written as ranges.
 fn list(values: &[u32], name: impl Fn(u32) -> String) -> String {
     let mut parts: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < values.len() {
-        let mut j = i;
-        while j + 1 < values.len() && values[j + 1] == values[j] + 1 {
-            j += 1;
+    for run in values.chunk_by(|a, b| a.checked_add(1) == Some(*b)) {
+        match run {
+            [first, _, .., last] => parts.push(format!("{} through {}", name(*first), name(*last))),
+            _ => parts.extend(run.iter().map(|v| name(*v))),
         }
-        if j - i >= 2 {
-            parts.push(format!("{} through {}", name(values[i]), name(values[j])));
-        } else {
-            parts.extend(values[i..=j].iter().map(|v| name(*v)));
-        }
-        i = j + 1;
     }
     match parts.as_slice() {
         [] => String::new(),

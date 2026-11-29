@@ -107,7 +107,10 @@ impl Blocks {
         for (event, range) in parser.into_offset_iter() {
             if builder.open.is_empty() {
                 // From the start of its line: its indentation is part of it.
-                let start = source[..range.start].rfind('\n').map_or(0, |end| end + 1);
+                let start = source
+                    .get(..range.start)
+                    .and_then(|before| before.rfind('\n'))
+                    .map_or(0, |end| end + 1);
                 starts.push((start, builder.root.len()));
             }
             builder.event(event);
@@ -135,7 +138,8 @@ impl Blocks {
             )
         };
         let after_blank = |start: usize| {
-            source[..start].strip_suffix('\n').is_none_or(|before| {
+            let before = source.get(..start).unwrap_or_default();
+            before.strip_suffix('\n').is_none_or(|before| {
                 before
                     .rsplit('\n')
                     .next()
@@ -215,8 +219,9 @@ impl Stream {
         }
         if let Some((start, index)) = blocks.last
             && index >= self.part_blocks
+            && let Some(part) = rest.get(..start)
         {
-            self.parts.push(rest[..start].into());
+            self.parts.push(part.into());
             blocks.root.drain(..index);
         }
         autolink(blocks.root)
@@ -385,18 +390,20 @@ fn autolink(nodes: Vec<Node>) -> Vec<Node> {
 
 fn split_urls(text: &str, out: &mut Vec<Node>) {
     let mut rest = text;
-    while let Some((start, end)) = find_url(rest) {
-        if start > 0 {
-            out.push(Node::Text(rest[..start].to_owned()));
+    while let Some((start, end)) = find_url(rest)
+        && let Some((before, from_url)) = rest.split_at_checked(start)
+        && let Some((url, after)) = from_url.split_at_checked(end - start)
+    {
+        if !before.is_empty() {
+            out.push(Node::Text(before.to_owned()));
         }
-        let url = &rest[start..end];
         out.push(Node::Element {
             kind: Kind::Link {
                 url: Some(url.to_owned()),
             },
             children: vec![Node::Text(url.to_owned())],
         });
-        rest = &rest[end..];
+        rest = after;
     }
     if !rest.is_empty() {
         out.push(Node::Text(rest.to_owned()));
@@ -406,10 +413,12 @@ fn split_urls(text: &str, out: &mut Vec<Node>) {
 /// The byte range of the first bare URL in `text`.
 fn find_url(text: &str) -> Option<(usize, usize)> {
     let mut from = 0;
-    while let Some(offset) = text[from..].find("http") {
+    while let Some(offset) = text.get(from..).and_then(|rest| rest.find("http")) {
         let start = from + offset;
         from = start + "http".len();
-        let rest = &text[start..];
+        let Some((before, rest)) = text.split_at_checked(start) else {
+            continue;
+        };
         let Some(scheme) = ["https://", "http://"]
             .into_iter()
             .find(|scheme| rest.starts_with(scheme))
@@ -417,7 +426,7 @@ fn find_url(text: &str) -> Option<(usize, usize)> {
             continue;
         };
         // Not the middle of a word, as in `xhttp://`.
-        if text[..start]
+        if before
             .chars()
             .next_back()
             .is_some_and(char::is_alphanumeric)
@@ -436,18 +445,20 @@ fn find_url(text: &str) -> Option<(usize, usize)> {
 /// whitespace, `<`, or a non-ASCII character (so a URL directly followed by
 /// Japanese ends there), less trailing punctuation and an unbalanced `)`.
 fn url_len(text: &str) -> usize {
-    let mut end = text
-        .find(|c: char| {
+    let mut url = text
+        .split(|c: char| {
             !c.is_ascii() || c.is_ascii_whitespace() || c.is_ascii_control() || c == '<'
         })
-        .unwrap_or(text.len());
+        .next()
+        .unwrap_or_default();
     loop {
-        let url = &text[..end];
-        match url.chars().next_back() {
-            Some('?' | '!' | '.' | ',' | ':' | ';' | '*' | '_' | '~' | '\'' | '"') => end -= 1,
-            Some(')') if url.matches(')').count() > url.matches('(').count() => end -= 1,
-            _ => return end,
+        let mut chars = url.chars();
+        match chars.next_back() {
+            Some('?' | '!' | '.' | ',' | ':' | ';' | '*' | '_' | '~' | '\'' | '"') => {}
+            Some(')') if url.matches(')').count() > url.matches('(').count() => {}
+            _ => return url.len(),
         }
+        url = chars.as_str();
     }
 }
 

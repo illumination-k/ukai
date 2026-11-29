@@ -239,21 +239,22 @@ fn rows(listing: &PortListing) -> Vec<PortRow> {
         })
         .collect();
     for preview in &listing.previews {
-        let index = match rows.iter().position(|row| row.port == preview.port) {
-            Some(index) => index,
+        let row = match rows.iter().position(|row| row.port == preview.port) {
+            Some(index) => rows.get_mut(index),
             None => {
                 rows.push(PortRow {
                     port: preview.port,
                     meta: "not listening".to_owned(),
                     path: "/".to_owned(),
                 });
-                rows.len() - 1
+                rows.last_mut()
             }
         };
+        let Some(row) = row else { continue };
         if let Some(title) = &preview.title {
-            rows[index].meta = title.clone();
+            row.meta = title.clone();
         }
-        rows[index].path = preview.path.clone();
+        row.path = preview.path.clone();
     }
     rows.sort_by_key(|row| row.port);
     rows

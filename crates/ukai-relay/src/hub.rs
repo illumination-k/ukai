@@ -526,7 +526,7 @@ impl Hub {
             method: method.to_owned(),
             session,
         });
-        message["id"] = json!(ours);
+        set_id(&mut message, json!(ours));
         vec![Output::Agent(message)]
     }
 
@@ -577,7 +577,7 @@ impl Hub {
             self.to_client.remove(&old);
         }
         let mut request = pending.request.clone();
-        request["id"] = json!(ours);
+        set_id(&mut request, json!(ours));
         self.to_client
             .insert(ours, (session.to_owned(), agent_id.to_owned()));
         vec![Output::Client(conn, request)]
@@ -597,7 +597,10 @@ impl Hub {
         else {
             return Vec::new();
         };
-        message["id"] = pending.request["id"].clone();
+        set_id(
+            &mut message,
+            pending.request.get("id").cloned().unwrap_or_default(),
+        );
         vec![Output::Agent(message)]
     }
 
@@ -687,7 +690,7 @@ impl Hub {
         else {
             return self.agent_initialized(&message);
         };
-        message["id"] = client_id;
+        set_id(&mut message, client_id);
         let mut outputs = Vec::new();
         let named = message
             .pointer("/result/sessionId")
@@ -876,6 +879,13 @@ fn session_id(message: &Value) -> Option<String> {
 
 fn request(id: u64, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+}
+
+/// Set `message`'s JSON-RPC `id`; one that is not an object has none.
+fn set_id(message: &mut Value, id: Value) {
+    if let Some(fields) = message.as_object_mut() {
+        fields.insert("id".to_owned(), id);
+    }
 }
 
 fn notification(method: &str, params: Value) -> Value {

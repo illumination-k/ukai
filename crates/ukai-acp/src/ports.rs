@@ -329,7 +329,10 @@ where
             match tcp_rx.read(&mut buffer).await {
                 Ok(0) | Err(_) => break,
                 Ok(read) => {
-                    let frame = Message::binary(buffer[..read].to_vec());
+                    let Some(read) = buffer.get(..read) else {
+                        break;
+                    };
+                    let frame = Message::binary(read.to_vec());
                     if ws_tx.send(frame).await.is_err() {
                         return;
                     }

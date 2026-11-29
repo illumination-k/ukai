@@ -8,6 +8,9 @@
 //! - `UKAI_E2E_GATEWAY`, `UKAI_E2E_GATEWAY_TOKEN`: the gateway, port-forwarded
 //! - `UKAI_E2E_STORE`, `UKAI_E2E_STORE_TOKEN`: `ukai-store`, likewise
 
+// Test code: a failed check panics.
+#![allow(clippy::panic)]
+
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 

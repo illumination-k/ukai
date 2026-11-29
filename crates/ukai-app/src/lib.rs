@@ -7,6 +7,7 @@ mod app;
 mod browser_pane;
 mod child_view;
 mod clipboard;
+mod crash;
 mod diff_pane;
 mod diff_view;
 mod flows;
@@ -80,9 +81,11 @@ pub fn run() {
         .init();
 
     let env = |name: &str| std::env::var(name).ok();
+    let state_dir = ukai_config::state_dir(env);
+    crash::install(state_dir.clone());
     let paths = Paths {
         user_config: ukai_config::config_dir(env).map(|d| d.join(ukai_config::USER_FILE_NAME)),
-        state_file: ukai_config::state_dir(env).map(|d| d.join("state.json")),
+        state_file: state_dir.map(|d| d.join("state.json")),
     };
     let state = persist::load(paths.state_file.as_deref());
 

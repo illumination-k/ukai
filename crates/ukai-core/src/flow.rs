@@ -88,7 +88,11 @@ struct Layout<'a> {
 impl Layout<'_> {
     fn is_group(&self, node: usize, depth: usize) -> bool {
         depth < MAX_DEPTH
-            && self.graph.nodes[node].kind.is_group()
+            && self
+                .graph
+                .nodes
+                .get(node)
+                .is_some_and(|node| node.kind.is_group())
             && self.members.contains_key(&Some(node))
     }
 
@@ -96,14 +100,22 @@ impl Layout<'_> {
     fn measure(&mut self, group: Option<usize>, depth: usize) -> (i32, i32) {
         let members = self.members.get(&group).cloned().unwrap_or_default();
         for &member in &members {
-            self.sizes[member] = if self.is_group(member, depth + 1) {
+            let member_size = if self.is_group(member, depth + 1) {
                 let (width, height) = self.measure(Some(member), depth + 1);
                 (width + 2 * PAD, height + HEAD + PAD)
             } else {
-                size(self.graph.nodes[member].kind)
+                self.graph
+                    .nodes
+                    .get(member)
+                    .map_or((0, 0), |node| size(node.kind))
             };
+            if let Some(slot) = self.sizes.get_mut(member) {
+                *slot = member_size;
+            }
         }
-        let is_loop = group.is_some_and(|group| self.graph.nodes[group].kind == NodeKind::Until);
+        let is_loop = group
+            .and_then(|group| self.graph.nodes.get(group))
+            .is_some_and(|group| group.kind == NodeKind::Until);
         let mut row_of: HashMap<usize, usize> = HashMap::new();
         let edges = self.between.get(&group).map_or(&[][..], Vec::as_slice);
         for &member in &members {
@@ -121,7 +133,9 @@ impl Layout<'_> {
         let count = row_of.values().max().map_or(0, |last| last + 1);
         let mut rows = vec![Vec::new(); count];
         for &member in &members {
-            rows[row_of[&member]].push(member);
+            if let Some(row) = row_of.get(&member).and_then(|&row| rows.get_mut(row)) {
+                row.push(member);
+            }
         }
         let width = rows
             .iter()
@@ -136,12 +150,17 @@ impl Layout<'_> {
 
     fn row_width(&self, row: &[usize]) -> i32 {
         let gaps = GAP_X * i32::try_from(row.len().saturating_sub(1)).unwrap_or(0);
-        row.iter().map(|&member| self.sizes[member].0).sum::<i32>() + gaps
+        row.iter()
+            .filter_map(|&member| self.sizes.get(member))
+            .map(|(width, _)| width)
+            .sum::<i32>()
+            + gaps
     }
 
     fn row_height(&self, row: &[usize]) -> i32 {
         row.iter()
-            .map(|&member| self.sizes[member].1)
+            .filter_map(|&member| self.sizes.get(member))
+            .map(|(_, height)| *height)
             .max()
             .unwrap_or(0)
     }
@@ -155,10 +174,16 @@ impl Layout<'_> {
         for row in &rows {
             let mut left = x + (width - self.row_width(row)) / 2;
             for &member in row {
-                let (member_width, member_height) = self.sizes[member];
+                let (Some(&(member_width, member_height)), Some(node)) =
+                    (self.sizes.get(member), self.graph.nodes.get(member))
+                else {
+                    continue;
+                };
                 let is_group = self.is_group(member, depth + 1);
-                let node = &self.graph.nodes[member];
-                self.shapes[member] = Some(Shape {
+                let Some(slot) = self.shapes.get_mut(member) else {
+                    continue;
+                };
+                *slot = Some(Shape {
                     id: node.id.clone(),
                     kind: node.kind,
                     group: is_group,
@@ -269,7 +294,7 @@ pub fn draw(graph: &Graph) -> Drawing {
     let chain = |node: usize| {
         let mut chain = vec![node];
         let mut at = node;
-        while let Some(up) = parent[at] {
+        while let Some(&Some(up)) = parent.get(at) {
             if chain.len() > graph.nodes.len() {
                 break;
             }
@@ -318,7 +343,7 @@ pub fn draw(graph: &Graph) -> Drawing {
             let to = *index.get(edge.to.as_str())?;
             let back = to <= from;
             let (path, label_x, label_y) =
-                curve(placed[from].as_ref()?, placed[to].as_ref()?, back);
+                curve(placed.get(from)?.as_ref()?, placed.get(to)?.as_ref()?, back);
             Some(Line {
                 from: edge.from.clone(),
                 to: edge.to.clone(),
