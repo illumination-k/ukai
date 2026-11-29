@@ -41,7 +41,8 @@ mirror!(
         description,
         body,
         tags,
-        on_demand
+        on_demand,
+        sources
     }
 );
 
@@ -183,6 +184,7 @@ mod tests {
             body: body.into(),
             tags: vec!["build".into(), "macos".into()],
             on_demand: true,
+            sources: Vec::new(),
         }
     }
 

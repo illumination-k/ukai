@@ -276,6 +276,22 @@ button.outline.danger {
   font-size: 11px;
 }
 
+.note-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+  font-size: 11px;
+}
+
+.note-sources a {
+  overflow-wrap: anywhere;
+  color: var(--unread);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 /* A command the user ran with `!`. */
 .shell-run {
   display: flex;

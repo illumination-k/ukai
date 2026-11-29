@@ -42,6 +42,7 @@ fn put(caller: Option<pb::Caller>, name: &str, body: &str, base: u64) -> Request
             body: body.into(),
             tags: vec!["build".into()],
             on_demand: false,
+            sources: Vec::new(),
         }),
         base_revision: base,
         commit: None,

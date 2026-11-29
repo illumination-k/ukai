@@ -40,6 +40,7 @@ DEFINE FIELD IF NOT EXISTS description ON note TYPE string;
 DEFINE FIELD IF NOT EXISTS body ON note TYPE string;
 DEFINE FIELD IF NOT EXISTS tags ON note TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS on_demand ON note TYPE option<bool>;
+DEFINE FIELD IF NOT EXISTS sources ON note TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS revision ON note TYPE int;
 DEFINE FIELD IF NOT EXISTS updated ON note TYPE int;
 DEFINE FIELD IF NOT EXISTS updated_by ON note TYPE string;
@@ -53,6 +54,7 @@ DEFINE FIELD IF NOT EXISTS approved.description ON note TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS approved.body ON note TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS approved.tags ON note TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS approved.on_demand ON note TYPE option<bool>;
+DEFINE FIELD IF NOT EXISTS approved.sources ON note TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS approved.updated ON note TYPE option<int>;
 DEFINE FIELD IF NOT EXISTS approved.updated_by ON note TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS approved.provenance ON note TYPE option<object>;
@@ -66,6 +68,7 @@ DEFINE FIELD IF NOT EXISTS description ON note_revision TYPE string;
 DEFINE FIELD IF NOT EXISTS body ON note_revision TYPE string;
 DEFINE FIELD IF NOT EXISTS tags ON note_revision TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS on_demand ON note_revision TYPE option<bool>;
+DEFINE FIELD IF NOT EXISTS sources ON note_revision TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS revision ON note_revision TYPE int;
 DEFINE FIELD IF NOT EXISTS updated ON note_revision TYPE int;
 DEFINE FIELD IF NOT EXISTS updated_by ON note_revision TYPE string;
@@ -77,8 +80,8 @@ DEFINE INDEX IF NOT EXISTS note_revision_note ON note_revision FIELDS scope, nam
 ";
 
 /// The fields of a note, without the record id, which is not JSON's.
-const FIELDS: &str =
-    "name, description, body, tags, on_demand, revision, updated, updated_by, provenance, approved";
+const FIELDS: &str = "name, description, body, tags, on_demand, sources, revision, updated, updated_by, \
+     provenance, approved";
 
 /// What a transaction throws when the writer's base revision is not the
 /// note's current one.
@@ -105,6 +108,7 @@ LET $description = IF $deleted { $existing.description } ELSE { $description };
 LET $body = IF $deleted { $existing.body } ELSE { $body };
 LET $tags = IF $deleted { $existing.tags } ELSE { $tags };
 LET $on_demand = IF $deleted { $existing.on_demand } ELSE { $on_demand };
+LET $sources = IF $deleted { $existing.sources } ELSE { $sources };
 LET $fields = {
     scope: $scope,
     name: $name,
@@ -112,6 +116,7 @@ LET $fields = {
     body: $body,
     tags: $tags,
     on_demand: $on_demand,
+    sources: $sources,
     revision: $last + 1,
     updated: $updated,
     updated_by: $updated_by,
@@ -127,6 +132,7 @@ LET $approved = IF $deleted {
         body: $body,
         tags: $tags,
         on_demand: $on_demand,
+        sources: $sources,
         updated: $updated,
         updated_by: $updated_by,
         provenance: $provenance,
@@ -152,6 +158,7 @@ UPDATE $id SET approved = {
     body: $existing.body,
     tags: $existing.tags,
     on_demand: $existing.on_demand,
+    sources: $existing.sources,
     updated: $existing.updated,
     updated_by: $existing.updated_by,
     provenance: $existing.provenance,
@@ -242,7 +249,7 @@ impl Knowledge {
         let rows: Vec<Value> = self
             .db
             .query(
-                "SELECT revision, description, body, tags, on_demand, updated, updated_by, \
+                "SELECT revision, description, body, tags, on_demand, sources, updated, updated_by, \
                  provenance, deleted \
                  FROM note_revision WHERE scope = $scope AND name = $name \
                  ORDER BY revision DESC",
@@ -268,6 +275,7 @@ impl Knowledge {
     ) -> Result<Note, KnowledgeError> {
         let spec = NoteSpec {
             tags: ukai_domain::knowledge::normalize_tags(write.spec.tags),
+            sources: ukai_domain::knowledge::normalize_sources(write.spec.sources),
             ..write.spec
         };
         let problems = ukai_domain::knowledge::problems(name, &spec);
@@ -393,6 +401,7 @@ impl Knowledge {
             body: String::new(),
             tags: Vec::new(),
             on_demand: false,
+            sources: Vec::new(),
         });
         let vars = json!({
             "scope": change.scope,
@@ -401,6 +410,7 @@ impl Knowledge {
             "body": spec.body,
             "tags": spec.tags,
             "on_demand": spec.on_demand,
+            "sources": spec.sources,
             "base": change.base,
             "pending": change.pending,
             "deleted": deleted,
@@ -470,6 +480,7 @@ mod tests {
                 body: body.into(),
                 tags: Vec::new(),
                 on_demand: false,
+                sources: Vec::new(),
             },
             base_revision,
             commit: None,
@@ -864,6 +875,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sources_are_kept_with_each_revision_and_approval() -> Result<(), KnowledgeError> {
+        let store = store().await;
+        let mut sourced = write("Paper", "a", 0);
+        sourced.spec.sources = vec![
+            " https://arxiv.org/abs/2401.01234 ".into(),
+            "https://example.com/b".into(),
+            "https://arxiv.org/abs/2401.01234".into(),
+        ];
+        let note = store
+            .put(SCOPE, "paper", sourced, Editor::Agent, None)
+            .await?;
+        let sources = ["https://arxiv.org/abs/2401.01234", "https://example.com/b"];
+        assert_eq!(note.spec.sources, sources);
+        let approved = store.approve(SCOPE, "paper", 1).await?;
+        assert_eq!(
+            approved.approved.map(|a| a.spec.sources),
+            Some(note.spec.sources.clone())
+        );
+        // A later revision without them waits, while the approved one keeps its own.
+        let plain = store
+            .put(SCOPE, "paper", write("Paper", "b", 1), Editor::Agent, None)
+            .await?;
+        assert!(plain.spec.sources.is_empty());
+        assert_eq!(
+            plain.approved.map(|a| a.spec.sources),
+            Some(note.spec.sources.clone())
+        );
+        let history: Vec<usize> = store
+            .revisions(SCOPE, "paper")
+            .await?
+            .iter()
+            .map(|r| r.spec.sources.len())
+            .collect();
+        assert_eq!(history, [0, 2]);
+        let mut bad = write("Paper", "c", 2);
+        bad.spec.sources = vec!["ftp://example.com/x".into()];
+        assert!(matches!(
+            store.put(SCOPE, "paper", bad, Editor::Agent, None).await,
+            Err(KnowledgeError::Refused(_))
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn notes_written_before_tags_still_read_and_change() -> Result<(), KnowledgeError> {
         let store = store().await;
         store
@@ -873,8 +928,9 @@ mod tests {
         store
             .db
             .query(
-                "UPDATE note SET tags = NONE, on_demand = NONE, approved.tags = NONE, \
-                 approved.on_demand = NONE; UPDATE note_revision SET tags = NONE, on_demand = NONE",
+                "UPDATE note SET tags = NONE, on_demand = NONE, sources = NONE, \
+                 approved.tags = NONE, approved.on_demand = NONE, approved.sources = NONE; \
+                 UPDATE note_revision SET tags = NONE, on_demand = NONE, sources = NONE",
             )
             .await?
             .check()?;

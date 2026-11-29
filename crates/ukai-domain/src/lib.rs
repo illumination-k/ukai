@@ -14,6 +14,7 @@ pub mod annotation;
 pub mod checkout;
 pub mod flow;
 pub mod knowledge;
+pub mod mcp_servers;
 pub mod metrics;
 mod mirror;
 pub mod ports;

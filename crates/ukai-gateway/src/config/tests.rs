@@ -34,6 +34,40 @@ fn kubernetes_agent_has_defaults() {
     assert_eq!(agent.workspace.git_ref, None);
     assert_eq!(agent.knowledge, None);
     assert_eq!(agent.knowledge_scope(), "github.com/org/repo");
+    assert!(!agent.secretary && !agent.researcher);
+    assert!(agent.mcp_servers.is_empty());
+}
+
+#[test]
+fn a_researcher_declares_the_mcp_servers_it_reaches_outside_by() {
+    let extra = r#"
+        researcher = true
+        [agents.k.mcp_servers.github]
+        command = "github-mcp-server"
+        args = ["stdio"]
+        env = { GITHUB_TOOLSETS = "repos" }
+        secret_env = { GITHUB_PERSONAL_ACCESS_TOKEN = "scout-github/token" }
+    "#;
+    let config = parse(&kubernetes(IMAGE, extra));
+    let Ok(GatewayConfig { mut agents }) = config else {
+        panic!("{config:?}");
+    };
+    let Some(agent) = agents.remove("k") else {
+        panic!("expected agent `k`");
+    };
+    assert!(agent.researcher);
+    assert_eq!(
+        agent.mcp_servers.get("github"),
+        Some(&McpServer {
+            command: "github-mcp-server".into(),
+            args: vec!["stdio".into()],
+            env: BTreeMap::from([("GITHUB_TOOLSETS".into(), "repos".into())]),
+            secret_env: BTreeMap::from([(
+                "GITHUB_PERSONAL_ACCESS_TOKEN".into(),
+                "scout-github/token".into()
+            )]),
+        })
+    );
 }
 
 #[test]
@@ -112,6 +146,31 @@ fn agents_on_different_repositories_share_a_named_project() {
     IMAGE,
     "knowledge = \"My Project\"",
     Problem::InvalidKnowledgeScope { context: "agents.k.knowledge".into(), value: "My Project".into() }
+)]
+#[case::both_roles(
+    IMAGE,
+    "secretary = true\nresearcher = true",
+    Problem::RoleConflict { context: "agents.k".into() }
+)]
+#[case::mcp_server_named_ukai(
+    IMAGE,
+    "[agents.k.mcp_servers.ukai]\ncommand = \"x\"",
+    Problem::InvalidMcpServerName { context: "agents.k.mcp_servers".into(), name: "ukai".into() }
+)]
+#[case::mcp_server_bad_name(
+    IMAGE,
+    "[agents.k.mcp_servers.\"my server\"]\ncommand = \"x\"",
+    Problem::InvalidMcpServerName { context: "agents.k.mcp_servers".into(), name: "my server".into() }
+)]
+#[case::mcp_server_without_command(
+    IMAGE,
+    "[agents.k.mcp_servers.github]\ncommand = \" \"",
+    Problem::Empty { context: "agents.k.mcp_servers.github.command".into() }
+)]
+#[case::mcp_server_bad_secret_ref(
+    IMAGE,
+    "[agents.k.mcp_servers.github]\ncommand = \"x\"\nsecret_env = { TOKEN = \"nokey\" }",
+    Problem::InvalidSecretRef { context: "agents.k.mcp_servers.github.secret_env.TOKEN".into(), value: "nokey".into() }
 )]
 #[case::managed_by_label(
     IMAGE,
