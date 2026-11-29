@@ -11,7 +11,10 @@ pub enum Standing {
     Waiting,
     /// A turn is running.
     Running,
-    /// Between turns.
+    /// Between turns, with work left running that it will hear the end of:
+    /// it has not said everything yet.
+    Background,
+    /// Between turns, with nothing left running.
     Finished,
     /// The workspace's relay did not say.
     Unreachable,
@@ -23,6 +26,8 @@ impl Standing {
             Self::Waiting
         } else if session.running {
             Self::Running
+        } else if session.background > 0 {
+            Self::Background
         } else {
             Self::Finished
         }
@@ -82,7 +87,8 @@ fn short(key: &str) -> &str {
 }
 
 /// Every session of `workspaces` but the secretary's own, waiting ones
-/// first, then running, finished, and the workspaces that did not answer;
+/// first, then running, those with work in the background, finished, and
+/// the workspaces that did not answer;
 /// in the gateway's order within each. A workspace with no session yet has
 /// nothing to show.
 pub fn overview(workspaces: &[RunningWorkspace], secretary: &str) -> Vec<Item> {
@@ -152,7 +158,17 @@ mod tests {
             workspace(
                 "cloud",
                 None,
-                vec![session("done", false, false), session("busy", true, false)],
+                vec![
+                    session("done", false, false),
+                    SessionSummary {
+                        background: 2,
+                        ..session("builds", false, false)
+                    },
+                    SessionSummary {
+                        background: 1,
+                        ..session("busy", true, false)
+                    },
+                ],
             ),
             workspace("aide", None, vec![session("own", false, true)]),
             RunningWorkspace {
@@ -177,6 +193,7 @@ mod tests {
             [
                 (Standing::Waiting, Some("asks")),
                 (Standing::Running, Some("busy")),
+                (Standing::Background, Some("builds")),
                 (Standing::Finished, Some("done")),
                 (Standing::Unreachable, None),
             ]

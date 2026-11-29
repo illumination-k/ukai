@@ -252,8 +252,9 @@ button:focus-visible,
 /* ---- agent state ------------------------------------------------------ */
 
 /* One vocabulary everywhere (sidebar, tabs, pane headers): yellow ring while
-   working, green when ready, orange when the agent waits on you, red when
-   it disconnected with an error, grey otherwise. */
+   working, green when ready, a green ring when its turn is over but work it
+   left in the background still runs, orange when the agent waits on you, red
+   when it disconnected with an error, grey otherwise. */
 .dot {
   flex: none;
   width: 8px;
@@ -264,6 +265,11 @@ button:focus-visible,
 
 .dot.ready {
   background: var(--ready);
+}
+
+.dot.background {
+  border: 2px solid var(--ready);
+  background: none;
 }
 
 .dot.closed {

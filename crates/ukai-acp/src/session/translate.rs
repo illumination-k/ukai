@@ -9,16 +9,73 @@ use agent_client_protocol::schema::v1::{
 };
 
 use super::{
-    ConfigChoice, ConfigOption, ConfigValue, Cost, FileDiff, PROGRESS_METHOD, PlanItem,
-    SessionEvent, SlashCommand, TURN_STATE_METHOD, TokenUsage, ToolStatus, Usage,
+    BACKGROUND_METHOD, Background, BackgroundKind, ConfigChoice, ConfigOption, ConfigValue, Cost,
+    FileDiff, PROGRESS_METHOD, PlanItem, SessionEvent, SlashCommand, TURN_STATE_METHOD, TokenUsage,
+    ToolStatus, Usage,
 };
 
 /// What a relay, which passes the agent's messages on as they are, makes of
 /// them to measure turns ([`crate::metrics`]): the event of a
 /// `session/update` notification's params, as a client would hear it live.
 pub fn update_event(params: &serde_json::Value) -> Option<SessionEvent> {
-    let notification = serde_json::from_value::<SessionNotification>(params.clone()).ok()?;
-    translate_update(notification.update, false)
+    translate_params(params, false)
+}
+
+/// The event of a `session/update` notification's `params`. An update the
+/// ACP schema does not know is read as one of the agent's background work.
+pub(super) fn translate_params(
+    params: &serde_json::Value,
+    replaying: bool,
+) -> Option<SessionEvent> {
+    match serde_json::from_value::<SessionNotification>(params.clone()) {
+        Ok(notification) => translate_update(notification.update, replaying),
+        Err(_) => background_update(params.get("update")?),
+    }
+}
+
+/// What a client declares in `clientCapabilities._meta` to be told of the
+/// work an agent leaves running past its turn: the `asyncTasks` capability
+/// of the extension claude-agent-acp implements for JetBrains AIR. The agent
+/// then sends [`background_update`]'s updates.
+pub fn background_capability() -> serde_json::Map<String, serde_json::Value> {
+    let meta = serde_json::json!({
+        "jetbrains": { "air": { "version": 1, "capabilities": ["asyncTasks"] } }
+    });
+    match meta {
+        serde_json::Value::Object(meta) => meta,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// The `async_task_*` updates of that extension: `async_task_spawned` names
+/// a task (`taskType` `turn` is a turn the agent runs with no prompt), and
+/// `async_task_state_update` ends it with `completed`, `failed`, or
+/// `stopped`. `async_task_progress` changes nothing a pane shows.
+fn background_update(update: &serde_json::Value) -> Option<SessionEvent> {
+    let text = |key: &str| {
+        update
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    };
+    let id = text("asyncTaskId")?.to_owned();
+    match text("sessionUpdate")? {
+        "async_task_spawned" => Some(SessionEvent::BackgroundStarted(Background {
+            id,
+            title: text("description")
+                .or_else(|| text("name"))
+                .unwrap_or("background task")
+                .to_owned(),
+            kind: match text("taskType") {
+                Some("turn") => BackgroundKind::Turn,
+                _ => BackgroundKind::Task,
+            },
+        })),
+        "async_task_state_update" => matches!(text("state")?, "completed" | "failed" | "stopped")
+            .then_some(SessionEvent::BackgroundEnded { id }),
+        _ => None,
+    }
 }
 
 /// Likewise, the settings in a session setup's or `session/set_config_option`'s
@@ -58,6 +115,22 @@ pub(super) fn translate_extension(message: &UntypedMessage) -> Option<SessionEve
         PROGRESS_METHOD => Some(SessionEvent::Preparing {
             message: params.get("message")?.as_str()?.to_owned(),
         }),
+        BACKGROUND_METHOD => {
+            let id = params.get("id")?.as_str()?.to_owned();
+            match params.get("state")?.as_str()? {
+                "running" => Some(SessionEvent::BackgroundStarted(Background {
+                    title: params
+                        .get("title")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(&id)
+                        .to_owned(),
+                    id,
+                    kind: BackgroundKind::Task,
+                })),
+                "ended" => Some(SessionEvent::BackgroundEnded { id }),
+                _ => None,
+            }
+        }
         TURN_STATE_METHOD => match params.get("state")?.as_str()? {
             "running" => Some(SessionEvent::TurnRunning),
             "idle" => Some(SessionEvent::TurnEnded {

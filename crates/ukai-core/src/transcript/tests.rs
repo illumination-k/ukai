@@ -260,7 +260,7 @@ fn an_offered_update_waits_until_skipped_or_closed() {
     assert_eq!(transcript.update, Some(update()));
     assert_eq!(transcript.status, Status::Connecting);
     assert_eq!(
-        Alert::of(&SessionEvent::UpdateAvailable(update())),
+        Alert::of(&SessionEvent::UpdateAvailable(update()), &transcript),
         Some(Alert::UpdateAvailable {
             package: "@scope/agent".into(),
             latest: "1.2.0".into(),
@@ -421,8 +421,8 @@ fn tool_updates_without_content_keep_diffs() {
 }
 
 #[rstest]
-#[case::finished(SessionEvent::TurnEnded { stop_reason: "end_turn".into(), tokens: None }, Some(Alert::Finished))]
-#[case::refused(SessionEvent::TurnEnded { stop_reason: "refusal".into(), tokens: None }, Some(Alert::Finished))]
+#[case::finished(SessionEvent::TurnEnded { stop_reason: "end_turn".into(), tokens: None }, Some(Alert::Finished { background: 0 }))]
+#[case::refused(SessionEvent::TurnEnded { stop_reason: "refusal".into(), tokens: None }, Some(Alert::Finished { background: 0 }))]
 #[case::cancelled(SessionEvent::TurnEnded { stop_reason: "cancelled".into(), tokens: None }, None)]
 #[case::permission(
     SessionEvent::PermissionRequested { id: 0, tool_call: "c".into(), title: "rm".into(), kind: None, options: vec![] },
@@ -438,8 +438,102 @@ fn tool_updates_without_content_keep_diffs() {
 )]
 #[case::closed_cleanly(SessionEvent::Closed { error: None }, None)]
 #[case::chunk(SessionEvent::AgentMessage { text: "x".into() }, None)]
+#[case::task_started(
+    SessionEvent::BackgroundStarted(background("t1", BackgroundKind::Task)),
+    None
+)]
+#[case::unknown_task_ended(SessionEvent::BackgroundEnded { id: "t1".into() }, None)]
 fn alerts(#[case] event: SessionEvent, #[case] alert: Option<Alert>) {
-    assert_eq!(Alert::of(&event), alert);
+    assert_eq!(Alert::of(&event, &Transcript::default()), alert);
+}
+
+fn background(id: &str, kind: BackgroundKind) -> Background {
+    Background {
+        id: id.into(),
+        title: format!("title of {id}"),
+        kind,
+    }
+}
+
+fn ended(id: &str) -> SessionEvent {
+    SessionEvent::BackgroundEnded { id: id.into() }
+}
+
+#[test]
+fn keeps_what_runs_in_the_background() {
+    let mut transcript = folded([
+        SessionEvent::BackgroundStarted(background("t1", BackgroundKind::Task)),
+        SessionEvent::BackgroundStarted(background("t2", BackgroundKind::Task)),
+        SessionEvent::BackgroundStarted(background("own", BackgroundKind::Turn)),
+    ]);
+    let tasks = |transcript: &Transcript| -> Vec<String> {
+        transcript
+            .background_tasks()
+            .map(|task| task.id.clone())
+            .collect()
+    };
+    assert_eq!(tasks(&transcript), ["t1", "t2"]);
+    assert!(transcript.working_unprompted());
+
+    // Named again, it is the same one.
+    let renamed = Background {
+        title: "renamed".into(),
+        ..background("t1", BackgroundKind::Task)
+    };
+    transcript.apply(SessionEvent::BackgroundStarted(renamed.clone()));
+    assert_eq!(transcript.background.first(), Some(&renamed));
+    assert_eq!(transcript.background.len(), 3);
+
+    transcript.apply(ended("own"));
+    transcript.apply(ended("t1"));
+    transcript.apply(ended("never started"));
+    assert_eq!(tasks(&transcript), ["t2"]);
+    assert!(!transcript.working_unprompted());
+}
+
+#[rstest]
+#[case::reconnecting(SessionEvent::Reconnecting { attempt: 1 })]
+#[case::closed(SessionEvent::Closed { error: None })]
+fn forgets_the_background_with_the_connection(#[case] event: SessionEvent) {
+    let mut transcript = folded([SessionEvent::BackgroundStarted(background(
+        "t1",
+        BackgroundKind::Task,
+    ))]);
+    transcript.apply(event);
+    assert_eq!(transcript.background, []);
+}
+
+/// A turn that ends says how much is left running, and so does a turn
+/// the agent ran with no prompt; the end of a task says nothing by itself.
+#[rstest]
+#[case::turn_with_tasks(
+    SessionEvent::TurnEnded { stop_reason: "end_turn".into(), tokens: None },
+    Status::Busy,
+    Some(Alert::Finished { background: 2 }),
+)]
+#[case::own_turn(ended("own"), Status::Idle, Some(Alert::Finished { background: 2 }))]
+#[case::own_turn_under_a_prompt(ended("own"), Status::Busy, None)]
+#[case::task(ended("t1"), Status::Idle, None)]
+fn alerts_with_work_in_the_background(
+    #[case] event: SessionEvent,
+    #[case] status: Status,
+    #[case] alert: Option<Alert>,
+) {
+    let mut transcript = folded([
+        SessionEvent::BackgroundStarted(background("t1", BackgroundKind::Task)),
+        SessionEvent::BackgroundStarted(background("t2", BackgroundKind::Task)),
+        SessionEvent::BackgroundStarted(background("own", BackgroundKind::Turn)),
+    ]);
+    transcript.status = status;
+    assert_eq!(Alert::of(&event, &transcript), alert);
+}
+
+#[rstest]
+#[case(0, "Finished its turn")]
+#[case(1, "Ended its turn; 1 background task is still running")]
+#[case(3, "Ended its turn; 3 background tasks are still running")]
+fn says_what_a_finished_turn_left_running(#[case] background: usize, #[case] summary: &str) {
+    assert_eq!(Alert::Finished { background }.summary(), summary);
 }
 
 #[test]
@@ -1011,7 +1105,7 @@ fn reconnecting_is_quiet_until_it_gives_up() {
         },
         SessionEvent::Reconnecting { attempt: 2 },
     ] {
-        assert_eq!(Alert::of(&event), None);
+        assert_eq!(Alert::of(&event, &transcript), None);
         transcript.apply(event);
     }
     assert_eq!(transcript.entries, shown);

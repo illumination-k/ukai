@@ -289,14 +289,19 @@ pub fn toggle_dictation(sessions: Sessions, pane: PaneId, voice: &Voice) {
 }
 
 /// Header status of an agent pane: css class, label, and the agent's own name.
-pub fn agent_status(
-    sessions: Sessions,
-    pane: PaneId,
-) -> (&'static str, &'static str, Option<String>) {
+pub fn agent_status(sessions: Sessions, pane: PaneId) -> (&'static str, String, Option<String>) {
     let Some(session) = sessions.read().get(&pane).cloned() else {
-        return ("idle", "not connected", None);
+        return ("idle", "not connected".to_owned(), None);
     };
     let transcript = session.transcript.read();
+    let (class, label) = status_of(&transcript);
+    (class, label, transcript.agent.clone())
+}
+
+/// The css class and label of a session that stands as `transcript`. Between
+/// turns, one that still has work in the background reads apart from one
+/// that has finished.
+fn status_of(transcript: &Transcript) -> (&'static str, String) {
     let (class, label) = match transcript.status {
         _ if transcript.awaiting_permission() => ("attention", "needs input"),
         // A dropped connection is reached again quietly; while idle there is
@@ -307,12 +312,30 @@ pub fn agent_status(
             ("busy", "reconnecting")
         }
         Status::Connecting => ("busy", "connecting"),
-        Status::Idle => ("ready", "ready"),
+        // A turn nobody prompted, such as to answer a task's end.
+        Status::Idle if transcript.working_unprompted() => ("busy", "working"),
+        Status::Idle => match transcript.background_tasks().count() {
+            0 => ("ready", "ready"),
+            1 => return ("background", "1 task running".to_owned()),
+            tasks => return ("background", format!("{tasks} tasks running")),
+        },
         Status::Busy => ("busy", "working"),
         Status::Closed { error: None } => ("idle", "closed"),
         Status::Closed { error: Some(_) } => ("closed", "disconnected"),
     };
-    (class, label, transcript.agent.clone())
+    (class, label.to_owned())
+}
+
+/// What agent `pane`'s session left running in the background, one to a
+/// line, for a hint; `None` with nothing running.
+pub fn background_hint(sessions: Sessions, pane: PaneId) -> Option<String> {
+    let session = sessions.read().get(&pane).cloned()?;
+    let transcript = session.transcript.read();
+    let titles: Vec<&str> = transcript
+        .background_tasks()
+        .map(|task| task.title.as_str())
+        .collect();
+    (!titles.is_empty()).then(|| format!("Running in the background:\n{}", titles.join("\n")))
 }
 
 /// What agent `pane`'s session is about, once there is something to say.
@@ -408,10 +431,48 @@ mod tests {
     use std::cell::Cell;
 
     use dioxus::dioxus_core::NoOpMutations;
-    use ukai_acp::SessionEvent;
+    use ukai_acp::{Background, BackgroundKind, SessionEvent};
     use ukai_core::state::AppState;
 
     use super::*;
+
+    fn started(id: &str, kind: BackgroundKind) -> SessionEvent {
+        SessionEvent::BackgroundStarted(Background {
+            id: id.into(),
+            title: id.into(),
+            kind,
+        })
+    }
+
+    /// Between turns, a session with work left in the background reads apart
+    /// from one that has finished, and one running a turn of its own works.
+    #[rstest::rstest]
+    #[case::finished(&[], Status::Idle, ("ready", "ready"))]
+    #[case::one_task(&[("t1", BackgroundKind::Task)], Status::Idle, ("background", "1 task running"))]
+    #[case::two_tasks(
+        &[("t1", BackgroundKind::Task), ("t2", BackgroundKind::Task)],
+        Status::Idle,
+        ("background", "2 tasks running"),
+    )]
+    #[case::its_own_turn(
+        &[("t1", BackgroundKind::Task), ("own", BackgroundKind::Turn)],
+        Status::Idle,
+        ("busy", "working"),
+    )]
+    #[case::in_a_turn(&[("t1", BackgroundKind::Task)], Status::Busy, ("busy", "working"))]
+    fn a_status_says_what_runs_in_the_background(
+        #[case] running: &[(&str, BackgroundKind)],
+        #[case] status: Status,
+        #[case] expected: (&str, &str),
+    ) {
+        let mut transcript = Transcript::default();
+        for (id, kind) in running {
+            transcript.apply(started(id, *kind));
+        }
+        transcript.status = status;
+        let (class, label) = status_of(&transcript);
+        assert_eq!((class, label.as_str()), expected);
+    }
 
     /// How many times [`Header`] rendered.
     type Renders = Rc<Cell<usize>>;

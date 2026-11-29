@@ -49,11 +49,12 @@ pub use reconnect::ReconnectPolicy;
 pub use reports::ReportsEndpoint;
 pub use secrets::system_lookup;
 pub use session::{
-    Attachment, ConfigChoice, ConfigInput, ConfigOption, ConfigValue, Cost, FileDiff,
-    PROGRESS_METHOD, PastSession, PermissionChoice, PermissionId, PlanItem, Prompt, PromptCaps,
-    RestoreOutcome, STEER_METHOD, SessionEvent, SessionEvents, SessionHandle, SessionOptions,
-    SlashCommand, TURN_STATE_METHOD, TokenUsage, ToolStatus, Usage, config_event, spawn_session,
-    spawn_session_with, turn_end_event, update_event,
+    Attachment, BACKGROUND_METHOD, Background, BackgroundKind, ConfigChoice, ConfigInput,
+    ConfigOption, ConfigValue, Cost, FileDiff, PROGRESS_METHOD, PastSession, PermissionChoice,
+    PermissionId, PlanItem, Prompt, PromptCaps, RestoreOutcome, STEER_METHOD, SessionEvent,
+    SessionEvents, SessionHandle, SessionOptions, SlashCommand, TURN_STATE_METHOD, TokenUsage,
+    ToolStatus, Usage, background_capability, config_event, spawn_session, spawn_session_with,
+    turn_end_event, update_event,
 };
 pub use updates::{RestartEndpoint, Update, UpdateCheck};
 

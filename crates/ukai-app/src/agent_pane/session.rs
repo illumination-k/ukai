@@ -93,7 +93,7 @@ fn connect_expecting(app: AppSignals, pane: PaneId, resume: bool, expecting: Opt
                     // A rule answers the request in the user's place, so
                     // it raises nothing.
                     let ruled = ruled(app, &project, &agent, &transcript.peek(), &event);
-                    let raised = Alert::of(&event).filter(|_| ruled.is_none());
+                    let raised = Alert::of(&event, &transcript.peek()).filter(|_| ruled.is_none());
                     transcript.write().apply(event);
                     if let Some((id, answer)) = ruled
                         && let Some(handle) = handle_of(sessions, pane, transcript)

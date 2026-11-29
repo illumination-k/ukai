@@ -41,6 +41,9 @@ pub enum Query {
         text: String,
         reply: oneshot::Sender<Result<String, String>>,
     },
+    /// The flow runs sessions wait for the end of, each a session and its
+    /// run (`crate::flows::watch`); nobody waits for an answer.
+    Flows(Vec<(String, String)>),
 }
 
 /// Answers [`Query`]s against the hub, keeping the starts that wait for
@@ -81,6 +84,7 @@ impl Answers {
                     Vec::new()
                 }
             },
+            Query::Flows(waits) => hub.await_flows(&waits),
             Query::Start { text, reply } => {
                 self.next_ticket += 1;
                 let ticket = self.next_ticket;

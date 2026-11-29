@@ -23,8 +23,7 @@ use agent_client_protocol::schema::v1::{
     FileSystemCapabilities, Implementation, InitializeRequest, InitializeResponse,
     LoadSessionRequest, NewSessionRequest, ReadTextFileRequest, ReadTextFileResponse,
     RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest, SessionConfigOption,
-    SessionConfigOptionsCapabilities, SessionId, SessionNotification, WriteTextFileRequest,
-    WriteTextFileResponse,
+    SessionConfigOptionsCapabilities, SessionId, WriteTextFileRequest, WriteTextFileResponse,
 };
 use agent_client_protocol::{Agent, Client, ConnectTo, ConnectionTo, Responder, UntypedMessage};
 use tokio::sync::mpsc;
@@ -40,8 +39,8 @@ mod translate;
 
 pub use event::*;
 use serve::serve;
-pub use translate::{config_event, turn_end_event, update_event};
-use translate::{config_options, serde_label, translate_extension, translate_update};
+pub use translate::{background_capability, config_event, turn_end_event, update_event};
+use translate::{config_options, serde_label, translate_extension, translate_params};
 
 #[derive(Debug)]
 enum SessionCommand {
@@ -266,6 +265,11 @@ pub const STEER_METHOD: &str = "_session/steering";
 /// A session's turn state, after ACP v2's `state_update`:
 /// `{ "sessionId", "state": "running" | "idle", "stopReason"? }`.
 pub const TURN_STATE_METHOD: &str = "_ukai/turn_state";
+/// Work a relay knows a session waits for, which the agent does not report
+/// itself (a flow run it started): `{ "sessionId", "id", "title"?, "state":
+/// "running" | "ended" }`. Sent on each change and, for what is running, to
+/// a client that attaches.
+pub const BACKGROUND_METHOD: &str = "_ukai/background";
 type Parked = (PermissionId, Responder<RequestPermissionResponse>);
 
 /// What a session carries from one connection to the next.
@@ -490,26 +494,21 @@ async fn connect<T: ConnectTo<Client> + 'static>(
     Client
         .builder()
         .name("ukai")
-        .on_receive_notification(
-            {
-                let events = events.clone();
-                let handshake = handshake.clone();
-                async move |notification: SessionNotification, _cx| {
-                    let replaying = handshake.replaying.load(Ordering::SeqCst);
-                    if let Some(event) = translate_update(notification.update, replaying) {
-                        let _ = events.send(event);
-                    }
-                    Ok(())
-                }
-            },
-            agent_client_protocol::on_receive_notification!(),
-        )
+        // Untyped, so that a `session/update` the schema does not know (the
+        // agent's background work) is read rather than refused.
         .on_receive_notification(
             {
                 let events = events.clone();
                 let handshake = handshake.clone();
                 async move |message: UntypedMessage, _cx| {
-                    on_extension(&message, &handshake, &events);
+                    if message.method() == "session/update" {
+                        let replaying = handshake.replaying.load(Ordering::SeqCst);
+                        if let Some(event) = translate_params(message.params(), replaying) {
+                            let _ = events.send(event);
+                        }
+                    } else {
+                        on_extension(&message, &handshake, &events);
+                    }
                     Ok(())
                 }
             },
@@ -661,7 +660,8 @@ async fn initialize(
             .write_text_file(offer_fs))
         .session(ClientSessionCapabilities::new().config_options(
             SessionConfigOptionsCapabilities::new().boolean(BooleanConfigOptionCapabilities::new()),
-        ));
+        ))
+        .meta(background_capability());
     cx.send_request(
         InitializeRequest::new(ProtocolVersion::V1)
             .client_capabilities(capabilities)

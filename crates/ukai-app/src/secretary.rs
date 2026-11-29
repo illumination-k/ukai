@@ -329,6 +329,7 @@ fn sections(items: Vec<Item>) -> Vec<Section> {
     [
         (Standing::Waiting, "Waiting on you", "waiting"),
         (Standing::Running, "Working", ""),
+        (Standing::Background, "Tasks running", ""),
         (Standing::Finished, "Finished", ""),
         (Standing::Unreachable, "Not answering", ""),
     ]
@@ -397,11 +398,16 @@ fn OverviewItem(secretary: Secretary, item: Item) -> Element {
     let dot = match item.standing {
         Standing::Waiting => "attention",
         Standing::Running => "busy",
+        Standing::Background => "background",
         Standing::Finished => "ready",
         Standing::Unreachable => "idle",
     };
     let detail = match (&item.standing, &item.session) {
         (Standing::Waiting, _) => Some("asks for a permission".to_owned()),
+        (Standing::Background, Some(session)) => Some(match session.background {
+            1 => "1 background task is still running".to_owned(),
+            tasks => format!("{tasks} background tasks are still running"),
+        }),
         (_, Some(session)) => session
             .last_reply
             .as_deref()

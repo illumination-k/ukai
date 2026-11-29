@@ -7,7 +7,8 @@ use ukai_core::{Direction, PaneContent, PaneId, Side};
 
 use super::{Drag, Picker, close_pane, pane_label};
 use crate::agent_pane::{
-    AgentView, HistoryMenu, agent_status, session_title, stop_workspace, use_session,
+    AgentView, HistoryMenu, agent_status, background_hint, session_title, stop_workspace,
+    use_session,
 };
 use crate::alert::{is_unread, mark_read};
 use crate::browser_pane::BrowserView;
@@ -51,6 +52,7 @@ pub(super) fn PaneView(pane: PaneId) -> Element {
             if is_gateway_agent(&app.configs.read(), project, agent)
     );
     let session = use_session(pane, session_title);
+    let background = use_session(pane, background_hint).unwrap_or_default();
     let mut drag = app.drag;
     let moving = drag.read().as_ref().and_then(Drag::moving);
     let class = match (focused, moving == Some(pane)) {
@@ -99,7 +101,7 @@ pub(super) fn PaneView(pane: PaneId) -> Element {
                     span { class: "session-title", title: "{session}", "{session}" }
                 }
                 if let Some((state, label, name)) = status {
-                    span { class: "status {state}", "{label}" }
+                    span { class: "status {state}", title: "{background}", "{label}" }
                     if let Some(name) = name {
                         span { class: "agent-name", "{name}" }
                     }

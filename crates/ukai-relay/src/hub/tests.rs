@@ -730,6 +730,140 @@ fn lists_sessions_with_their_state() {
     assert_eq!(summary.stop_reason.as_deref(), Some("end_turn"));
 }
 
+fn task(update: &str, id: &str, fields: Value) -> Value {
+    let mut update = json!({ "sessionUpdate": update, "asyncTaskId": id });
+    if let (Some(update), Some(fields)) = (update.as_object_mut(), fields.as_object()) {
+        update.extend(fields.clone());
+    }
+    notification(
+        "session/update",
+        json!({ "sessionId": SID, "update": update }),
+    )
+}
+
+fn flow(run: &str, state: &str) -> Value {
+    notification(
+        BACKGROUND,
+        json!({ "sessionId": SID, "id": format!("flow:{run}"), "title": format!("flow {run}"), "state": state }),
+    )
+}
+
+fn waits(runs: &[&str]) -> Vec<(String, String)> {
+    runs.iter()
+        .map(|run| (SID.to_owned(), (*run).to_owned()))
+        .collect()
+}
+
+#[test]
+fn asks_the_agent_to_report_its_background_work() {
+    let (_, init) = Hub::new(None, Vec::new());
+    assert_eq!(
+        init_request(&init)["params"]["clientCapabilities"]["_meta"],
+        Value::Object(ukai_acp::background_capability())
+    );
+}
+
+/// What a session between turns still has running tells it from one that
+/// has finished: the agent's tasks and the flows it waits for are counted,
+/// and a turn the agent runs itself is a turn running.
+#[test]
+fn counts_what_a_session_left_running() {
+    let mut hub = with_session();
+    let state = |hub: &Hub| {
+        let summary = &hub.sessions()[0];
+        (summary.running, summary.background)
+    };
+    assert_eq!(state(&hub), (false, 0));
+
+    let spawned = task(
+        "async_task_spawned",
+        "t1",
+        json!({ "description": "npm test" }),
+    );
+    let out = hub.from_agent(spawned.clone());
+    assert_eq!(client_messages(&out, A), [spawned], "passed on as it is");
+    assert_eq!(state(&hub), (false, 1));
+    hub.from_agent(task("async_task_progress", "t1", json!({ "summary": "x" })));
+    hub.await_flows(&waits(&["weekly"]));
+    assert_eq!(state(&hub), (false, 2));
+
+    hub.from_agent(task(
+        "async_task_spawned",
+        "own",
+        json!({ "taskType": "turn" }),
+    ));
+    assert_eq!(state(&hub), (true, 2));
+    hub.from_agent(task(
+        "async_task_state_update",
+        "own",
+        json!({ "state": "completed" }),
+    ));
+    hub.from_agent(task(
+        "async_task_state_update",
+        "t1",
+        json!({ "state": "stopped" }),
+    ));
+    assert_eq!(state(&hub), (false, 1));
+    hub.await_flows(&[]);
+    assert_eq!(state(&hub), (false, 0));
+}
+
+#[test]
+fn tells_the_attached_client_of_the_flows_its_session_waits_for() {
+    let mut hub = with_session();
+    let out = hub.await_flows(&waits(&["a", "b"]));
+    assert_eq!(
+        client_messages(&out, A),
+        [flow("a", "running"), flow("b", "running")]
+    );
+    assert!(hub.await_flows(&waits(&["a", "b"])).is_empty(), "no change");
+    let out = hub.await_flows(&waits(&["b", "c"]));
+    assert_eq!(
+        client_messages(&out, A),
+        [flow("a", "ended"), flow("c", "running")]
+    );
+
+    // Another session's run is nobody's here, and nobody attached hears.
+    let other = [("other".to_owned(), "z".to_owned())];
+    assert!(hub.await_flows(&other).iter().all(|output| {
+        matches!(output, Output::Client(A, message) if message["params"]["state"] == "ended")
+    }));
+    hub.disconnect(A);
+    assert!(hub.await_flows(&waits(&["b"])).is_empty());
+}
+
+/// A client that attaches learns what still runs: the agent's tasks from
+/// the replay, the flows after the load's answer.
+#[test]
+fn a_client_attaching_hears_what_still_runs() {
+    let mut hub = with_session();
+    let spawned = task(
+        "async_task_spawned",
+        "t1",
+        json!({ "description": "npm test" }),
+    );
+    hub.from_agent(spawned.clone());
+    hub.await_flows(&waits(&["weekly"]));
+    hub.disconnect(A);
+    hub.connect(B);
+    let out = hub.from_client(
+        B,
+        req(
+            1,
+            "session/load",
+            json!({ "sessionId": SID, "cwd": "/w", "mcpServers": [] }),
+        ),
+    );
+    assert_eq!(
+        client_messages(&out, B),
+        [
+            spawned,
+            result(json!(1), json!({ "modes": null })),
+            flow("weekly", "running"),
+        ]
+    );
+}
+
 #[test]
 fn reads_the_end_of_a_transcript() {
     let mut hub = with_session();
