@@ -864,6 +864,28 @@ secret_env = { GITHUB_PERSONAL_ACCESS_TOKEN = "scout-github/token" } # <secret>/
   モデル別の表（ターン数・セッション数・時間の中央値と p90・最初の出力・トークン・コスト・失敗）と、最近の
   ターンのエージェントの列を足す。gateway が 2 つ以上あれば gateway ごとに分けて出す（store が別なので
   パーセンタイルは混ぜられない）。
+- **flow の run**: ターンの記録には、そのターンが始めた ayaito の run の中身は入らない（run は別プロセスで、
+  その中のエージェントは relay の hub を通らない。ターンに残るのは `run_flow` の呼び出し 1 件だけ）。そこで
+  run は終わったときに 1 run 1 レコード（`ukai_domain::metrics::FlowRunRecord`、`ukai.metrics.v1.FlowRun`）で
+  別に残す。中身は run の id、始めたセッション（`run_flow` が記録していれば。シェルの `ayaito run` なら
+  なし）、エージェント（gateway が入れる）、開始時刻と所要時間（最初と最後のイベントの `at`。resume した
+  run は間の時間も含む）、終わり方（`done` / `stopped` / `failed`）、コスト（USD）、ステップ（グラフの
+  `fn` と `agent`。グループはメンバーの時間なので入れない）ごとの状態・開始回数・リトライ数・終わった分の
+  合計時間・コスト・トークン（`usage` の `models` の合計）・モデル名・エラー。`ukai_domain::flow::measure` が
+  `graph.json` と `events.jsonl` から畳む。ayaito がイベントに出さないもの（思考や返答の時間、ツールごとの
+  時間）は取れない。
+  - relay（`ukai_relay::flows::meter`）が 15 秒ごとに checkout の run を見て、終わっていてまだ送っていない
+    ものを gateway の `WorkspaceMetrics.RecordFlow` に送る。誰が始めた run でも対象。送ったら run の
+    フォルダの `ukai-metered` に run が最後に書いた時刻を残すので、relay が止まっている間に終わった run は
+    次の relay が送り、resume してもう一度終わった run は送り直す。gateway が受け取らなければ間隔を
+    延ばして（最大 10 分）送り直す。
+  - store は `flow_run` テーブルにワークスペース + run の id で upsert する（送り直しは置き換え）。id か
+    終わり方がない、ステップが多すぎる・名前がない記録は理由をすべて返して断り、長いエラーは切る。
+    `MetricsStore.Summarize` の応答の `flows`（`FlowsSummary`）に、同じ絞り込みの run の件数・終わり方・
+    所要時間の中央値 / p90 / 最大・コストとトークンの合計、ステップの名前と種類ごとの開始回数・失敗・
+    リトライ・時間・トークン・コスト（時間の長い順に 100 件まで）、新しい run をそのまま入れる。
+  - アプリのメトリクス pane はターンの上に「Flow runs」（タイル）、「Flow steps」（表）、「Recent flow runs」
+    （クリックでその run のステップ）を出す。run が 1 つもなければ出さない。
 - 未定: 保持期間。ターンが非常に多くなったときに、ターンごとの数値を store に読み出さずに済む集計の持ち方
   （日ごとの集計表など）。
 

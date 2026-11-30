@@ -1,5 +1,6 @@
 // Metrics: what each turn of a gateway agent's sessions took, measured by
-// the relay in its pod. See "ターンのメトリクス" in docs/design.md.
+// the relay in its pod, and what each run of an ayaito flow in its checkout
+// took, node by node. See "ターンのメトリクス" in docs/design.md.
 syntax = "proto3";
 
 package ukai.metrics.v1;
@@ -9,6 +10,8 @@ package ukai.metrics.v1;
 service MetricsStore {
   // Keep one turn.
   rpc Record(RecordRequest) returns (RecordResponse);
+  // Keep one run of a flow, in place of what was kept of that run before.
+  rpc RecordFlow(RecordFlowRequest) returns (RecordResponse);
   // A workspace's turns, or every workspace's, newest first.
   rpc List(ListRequest) returns (ListResponse);
   // What a workspace's turns, or every workspace's, took, summed up by the
@@ -86,8 +89,56 @@ message RecordRequest {
   Turn turn = 2;
 }
 
+// One run of an ayaito flow, as the relay read it from the run's folder
+// once it had ended.
+message FlowRun {
+  // The run's id: unique in its workspace.
+  string run = 1;
+  // The ACP session that started it; unset when it was started from a shell.
+  optional string session = 2;
+  // The gateway's id of the agent. Set by the gateway.
+  optional string agent = 3;
+  // When its first event was written, in milliseconds since the Unix epoch.
+  uint64 started_at_ms = 4;
+  // `done`, `stopped`, or `failed`.
+  string outcome = 5;
+  // From its first event to its last: a run that was resumed counts the
+  // time between its attempts.
+  uint64 duration_ms = 6;
+  // What its agents reported spending, in USD; unset when none did.
+  optional double cost = 7;
+  // The steps of the flow, code and agents, in the graph's order.
+  repeated FlowNode nodes = 8;
+}
+
+message FlowNode {
+  string name = 1;
+  // `agent` or `fn`.
+  string kind = 2;
+  // `done`, `failed`, `skipped`, `stopped`, `pending`, or `running` when
+  // the run ended under it.
+  string status = 3;
+  // How many times it started: more than once in a loop or a forEach.
+  uint32 runs = 4;
+  uint32 retries = 5;
+  // Its runs that ended, summed; unset when none did.
+  optional uint64 duration_ms = 6;
+  // In USD; unset when its agent reported none.
+  optional double cost = 7;
+  // What its agent's models took, summed; unset for code.
+  optional Tokens tokens = 8;
+  repeated string models = 9;
+  optional string error = 10;
+}
+
+message RecordFlowRequest {
+  // The gateway's id of the workspace, from the pod's Job.
+  string workspace = 1;
+  FlowRun run = 2;
+}
+
 message RecordResponse {
-  // Every reason the turn was refused; empty when it was kept.
+  // Every reason the turn or run was refused; empty when it was kept.
   repeated string problems = 1;
 }
 
@@ -201,6 +252,38 @@ message SlowCall {
   string session = 4;
 }
 
+// One step of the flows across their runs, by its name and kind.
+message FlowStep {
+  string name = 1;
+  string kind = 2;
+  // How many times it started.
+  uint64 runs = 3;
+  // In how many runs of a flow it failed.
+  uint64 failed = 4;
+  uint64 retries = 5;
+  // Of its time in each run of a flow where it ended.
+  Spread spread = 6;
+  // In USD.
+  double cost = 7;
+  TokenTotals tokens = 8;
+}
+
+// The runs of flows the request lets through, summed up.
+message FlowsSummary {
+  uint64 runs = 1;
+  // Most first.
+  repeated Outcome outcomes = 2;
+  Spread duration = 3;
+  // In USD; unset when no agent reported one.
+  optional double cost = 4;
+  // `turns` counts the steps that say.
+  TokenTotals tokens = 5;
+  // Most time first.
+  repeated FlowStep steps = 6;
+  // Newest first.
+  repeated FlowRun recent = 7;
+}
+
 message SummarizeResponse {
   Summary summary = 1;
   // Most turns first.
@@ -212,4 +295,6 @@ message SummarizeResponse {
   repeated SlowCall slowest = 5;
   // Newest first.
   repeated Turn recent = 6;
+  // The runs of flows in the same workspaces and period.
+  FlowsSummary flows = 7;
 }

@@ -3,7 +3,9 @@
 //! to its agent pods, whose relays measure their sessions' turns, and
 //! `ukai-store` keeps them (`ukai.metrics.v1.MetricsStore`), under the
 //! workspace and agent the gateway finds from the pod's Job, never from the
-//! request. Clients read a workspace's turns at `ukai.gateway.v1.Metrics`
+//! request. The relays send what each run of an ayaito flow in their
+//! checkout took the same way (`RecordFlow`), and the store's summary holds
+//! the runs beside the turns. Clients read a workspace's turns at `ukai.gateway.v1.Metrics`
 //! ([`crate::api`]), which never starts a pod.
 
 use std::sync::Arc;
@@ -50,6 +52,21 @@ impl MetricsClient {
             },
         );
         answer(self.client.clone().record(message).await)
+    }
+
+    pub async fn record_flow(
+        &self,
+        workspace: &str,
+        run: pb::FlowRun,
+    ) -> Result<pb::RecordResponse, Status> {
+        let message = request(
+            &self.token,
+            pb::RecordFlowRequest {
+                workspace: workspace.to_owned(),
+                run: Some(run),
+            },
+        );
+        answer(self.client.clone().record_flow(message).await)
     }
 
     /// The turns of `workspace`, or with `None` of every workspace, of
@@ -152,6 +169,20 @@ impl gw::workspace_metrics_server::WorkspaceMetrics for PodMetrics {
             .ok_or_else(|| Status::invalid_argument("the request records no turn"))?;
         turn.agent = pod.agent;
         Ok(Response::new(store.record(&pod.workspace, turn).await?))
+    }
+
+    async fn record_flow(
+        &self,
+        request: Request<gw::WorkspaceRecordFlowRequest>,
+    ) -> Result<Response<pb::RecordResponse>, Status> {
+        let store = store(&self.gateway)?;
+        let pod = crate::knowledge::pod_asking(&self.gateway, &request).await?;
+        let mut run = request
+            .into_inner()
+            .run
+            .ok_or_else(|| Status::invalid_argument("the request records no run"))?;
+        run.agent = pod.agent;
+        Ok(Response::new(store.record_flow(&pod.workspace, run).await?))
     }
 }
 

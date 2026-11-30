@@ -13,6 +13,7 @@
 //! prompt once it has ended. A run the agent has already read the end of,
 //! or stopped itself, wakes nobody.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -119,6 +120,20 @@ pub fn waiting(file: &Path) -> Vec<Wait> {
         }
     }
     waits
+}
+
+/// The session that started each run recorded in `file`, by the run's id:
+/// the last to start it, whether it still waits for the run or not.
+pub fn starters(file: &Path) -> HashMap<String, String> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|line| {
+            let run = line.get("run")?.as_str()?.to_owned();
+            let session = line.get("session")?.as_str()?.to_owned();
+            Some((run, session))
+        })
+        .collect()
 }
 
 /// What the agent is told about flows.

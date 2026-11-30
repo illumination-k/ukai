@@ -23,6 +23,7 @@ use ukai_domain::flow::{
     FlowListing, MAX_CHUNK, Order, Ordered, RUNS_LISTED, RunChunk, RunState, RunSummary,
     StartRequest, run_id,
 };
+use ukai_domain::metrics::FlowRunRecord;
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::gateway::v1::flows_client::FlowsClient;
 
@@ -183,6 +184,29 @@ impl Store {
         runs.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.id.cmp(&b.id)));
         runs.truncate(RUNS_LISTED);
         FlowListing { runs }
+    }
+
+    /// What `run` took, step by step, once it has ended; `None` while it
+    /// goes on. Who started it is for the caller to say.
+    pub fn measure(&self, run: &str) -> Result<Option<FlowRunRecord>, FlowError> {
+        let folder = self.find(run)?;
+        let outcome = state(&folder);
+        if outcome == RunState::Running {
+            return Ok(None);
+        }
+        let graph = std::fs::read_to_string(folder.join("graph.json"))
+            .map_err(|error| io("read the run's graph", &error))?;
+        let graph = ukai_domain::flow::Graph::parse(&graph)
+            .map_err(|error| FlowError::Failed(format!("cannot read the run's graph: {error}")))?;
+        let events = match std::fs::read(folder.join("events.jsonl")) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(io("read the run's events", &error)),
+        };
+        let events = ukai_domain::flow::parse_events(&events);
+        Ok(Some(ukai_domain::flow::measure(
+            run, outcome, &graph, &events,
+        )))
     }
 
     /// The graph of `run` and its events from `after` bytes on, as whole
