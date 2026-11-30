@@ -31,6 +31,7 @@ enum Action {
     Split(Direction),
     ClosePane,
     StopWorkspace,
+    RefreshSession,
     OpenProject,
     ToggleColumn(Column),
 }
@@ -161,6 +162,13 @@ fn items(app: AppSignals, shortcuts: &Shortcuts) -> Vec<Item> {
         ),
         command("Open project…", Action::OpenProject, None),
     ]);
+    if crate::agent_pane::can_refresh(app, layout.focused()) {
+        items.push(command(
+            "Refresh this session from the agent",
+            Action::RefreshSession,
+            None,
+        ));
+    }
     if let Some(PaneContent::Agent { project, agent, .. }) = layout.content(layout.focused())
         && is_gateway_agent(&configs, project, agent)
     {
@@ -193,6 +201,7 @@ fn perform(app: AppSignals, paths: &Paths, action: Action) {
         }
         Action::ClosePane => close_pane(app, focused),
         Action::StopWorkspace => crate::agent_pane::stop_workspace(app, focused),
+        Action::RefreshSession => crate::agent_pane::refresh(app, focused),
         Action::OpenProject => pick_and_add_project(paths.clone(), app),
         Action::ToggleColumn(column) => {
             let mut hidden = app.sidebar_hidden;

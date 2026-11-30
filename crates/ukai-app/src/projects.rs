@@ -170,6 +170,19 @@ pub fn is_gateway_agent(
     )
 }
 
+/// Whether `agent` of `project` is a process on this machine, which ends
+/// with its connection.
+pub fn is_local_agent(
+    configs: &HashMap<ProjectId, Result<Config, String>>,
+    project: &ProjectId,
+    agent: &str,
+) -> bool {
+    matches!(
+        configs.get(project),
+        Some(Ok(config)) if matches!(config.agent(agent), Some(AgentSpec::Stdio { .. }))
+    )
+}
+
 /// What `place` names in `project`: `local` makes it of the project's own
 /// folder, and `remote` of a gateway agent's workspace, from the agent's
 /// declaration, the workspace, and the project's folder; `remote` has

@@ -7,8 +7,8 @@ use ukai_core::{Direction, PaneContent, PaneId, Side};
 
 use super::{Drag, Picker, close_pane, pane_label};
 use crate::agent_pane::{
-    AgentView, HistoryMenu, agent_status, background_hint, session_title, stop_workspace,
-    use_session,
+    AgentView, HistoryMenu, agent_status, background_hint, refresh, refreshable, session_title,
+    stop_workspace, use_session,
 };
 use crate::alert::{is_unread, mark_read};
 use crate::browser_pane::BrowserView;
@@ -17,7 +17,7 @@ use crate::flows::FlowPane;
 use crate::icons::{Icon, Svg};
 use crate::knowledge::NoteView;
 use crate::metrics_pane::{MetricsOverview, MetricsPane};
-use crate::projects::{AppSignals, is_gateway_agent};
+use crate::projects::{AppSignals, is_gateway_agent, is_local_agent};
 use crate::report_pane::{ReportView, delete_report, download_report};
 use crate::schedules::ScheduleView;
 use crate::secretary::{SecretaryPane, is_secretary};
@@ -51,6 +51,16 @@ pub(super) fn PaneView(pane: PaneId) -> Element {
         PaneContent::Agent { project, agent, .. }
             if is_gateway_agent(&app.configs.read(), project, agent)
     );
+    // A local agent's turn ends with its connection, so it is not left.
+    let mid_local_turn = use_session(pane, refreshable)
+        .filter(|_| is_agent)
+        .map(|busy| {
+            busy && matches!(
+                &content,
+                PaneContent::Agent { project, agent, .. }
+                    if is_local_agent(&app.configs.read(), project, agent)
+            )
+        });
     let session = use_session(pane, session_title);
     let background = use_session(pane, background_hint).unwrap_or_default();
     let mut drag = app.drag;
@@ -113,6 +123,15 @@ pub(super) fn PaneView(pane: PaneId) -> Element {
                 span { class: "pane-tools",
                     if is_agent {
                         HistoryMenu { pane }
+                    }
+                    if let Some(mid_local_turn) = mid_local_turn {
+                        button {
+                            class: "icon",
+                            title: if mid_local_turn { "Stop the turn to refresh this session" } else { "Refresh this session from the agent" },
+                            disabled: mid_local_turn,
+                            onclick: move |_| refresh(app, pane),
+                            Svg { icon: Icon::Reload }
+                        }
                     }
                     if in_pod {
                         button {

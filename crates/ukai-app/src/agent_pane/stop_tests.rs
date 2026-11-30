@@ -38,7 +38,9 @@ fn spec(agent: &str) -> AgentSpec {
 
 /// An app whose panes hold `agents`, each in the workspace beside it and
 /// with a session under way.
-fn app(agents: &[(&str, Option<WorkspaceScope>)]) -> (VirtualDom, AppSignals, Vec<PaneId>) {
+pub(super) fn app(
+    agents: &[(&str, Option<WorkspaceScope>)],
+) -> (VirtualDom, AppSignals, Vec<PaneId>) {
     let mut dom = VirtualDom::new(root);
     dom.rebuild_in_place();
     let mut state = AppState::default();
@@ -133,7 +135,7 @@ fn connected(mut app: AppSignals, pane: PaneId) {
     );
 }
 
-fn session(app: AppSignals, pane: PaneId) -> AgentSession {
+pub(super) fn session(app: AppSignals, pane: PaneId) -> AgentSession {
     let Some(session) = app.sessions.peek().get(&pane).cloned() else {
         panic!("the pane has no session");
     };
