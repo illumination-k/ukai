@@ -14,7 +14,7 @@ use ukai_core::{Alert, Entry, PaneContent, PaneId, ProjectId, Status, Transcript
 
 use super::{AgentSession, Composer, Lease, Sessions, branch};
 use crate::alert;
-use crate::projects::{AppSignals, ProjectContext, project_context};
+use crate::projects::{AppSignals, ProjectContext, is_local_agent, project_context};
 use crate::voice::DictationOwner;
 
 /// Start a session for the agent `pane` holds. With `resume`, continue the
@@ -134,6 +134,58 @@ fn connect_expecting(app: AppSignals, pane: PaneId, resume: bool, expecting: Opt
             lease,
         },
     );
+}
+
+/// Whether `pane` holds a session its agent can be asked for again
+/// ([`refresh`]), and whether a turn runs in it; `None` before the session
+/// has an id, as while it connects.
+pub fn refreshable(sessions: Sessions, pane: PaneId) -> Option<bool> {
+    let session = sessions.read().get(&pane).cloned()?;
+    let transcript = session.transcript.read();
+    transcript.session_id.as_ref()?;
+    Some(transcript.status == Status::Busy)
+}
+
+/// Read `pane`'s session again from its agent: leave the connection and
+/// load the same session over a new one, so the transcript, the status,
+/// and what runs in the background are what the agent has now, whatever
+/// the pane came to show. A message waiting for the turn goes back to the
+/// composer.
+///
+/// Nothing during a turn of an agent on this machine: its process ends with
+/// the connection, and the turn with it. A remote agent's turn goes on
+/// without the client, which is told of it when it comes back.
+pub fn refresh(app: AppSignals, pane: PaneId) {
+    if !can_refresh(app, pane) {
+        return;
+    }
+    if let Some(session) = app.sessions.peek().get(&pane).cloned() {
+        let mut transcript = session.transcript;
+        // Whatever the turn's state: this transcript sees no end of it.
+        let queued = transcript.write().queued.take();
+        if let Some(steer) = queued {
+            session.composer.restore(steer);
+        }
+    }
+    connect(app, pane, true);
+}
+
+/// Whether [`refresh`] does anything for `pane` as it stands.
+pub fn can_refresh(app: AppSignals, pane: PaneId) -> bool {
+    let Some(session) = app.sessions.peek().get(&pane).cloned() else {
+        return false;
+    };
+    let transcript = session.transcript.peek();
+    transcript.session_id.is_some() && !(transcript.status == Status::Busy && is_local(app, pane))
+}
+
+/// Whether `pane`'s agent is a process of this machine.
+fn is_local(app: AppSignals, pane: PaneId) -> bool {
+    matches!(
+        app.layout.peek().content(pane),
+        Some(PaneContent::Agent { project, agent, .. })
+            if is_local_agent(&app.configs.peek(), project, agent)
+    )
 }
 
 /// The answer the project's rules give to `event`, when it is a permission
