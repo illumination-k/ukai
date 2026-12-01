@@ -107,7 +107,7 @@ impl Action {
 
     fn defaults(self) -> Vec<String> {
         let chords: &[&str] = match self {
-            Action::Palette => &["mod+k"],
+            Action::Palette => &["mod+k", "mod+shift+p"],
             Action::NewTab => &["mod+t"],
             Action::ClosePane => &["mod+w"],
             Action::SplitRight => &["mod+d"],

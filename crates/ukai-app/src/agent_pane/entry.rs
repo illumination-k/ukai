@@ -14,7 +14,7 @@ use super::transcript::{pages, use_shared};
 use super::use_review;
 use crate::diff_view::DiffLines;
 use crate::icons::{Icon, Svg};
-use crate::layout::{launch_target, open_report};
+use crate::layout::open_report;
 use crate::markdown::{CopyButton, Markdown};
 use crate::projects::AppSignals;
 use crate::report_pane::project_relative;
@@ -339,9 +339,7 @@ pub(super) fn EntryView(pane: PaneId, entry: Rc<Entry>) -> Element {
                             class: "small outline open-report",
                             title: "Show it in a pane",
                             onclick: move |_| {
-                                if let Some(target) = launch_target(app) {
-                                    open_report(app, target, &project, relative.clone(), ReportSource::Project);
-                                }
+                                open_report(app, &project, relative.clone(), ReportSource::Project);
                             },
                             Svg { icon: Icon::External, size: 12 }
                             "Open"

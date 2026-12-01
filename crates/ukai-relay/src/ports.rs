@@ -90,7 +90,8 @@ async fn connect(port: u16) -> std::io::Result<TcpStream> {
 }
 
 /// Pass bytes between the client's WebSocket and the port until either side
-/// ends, as the client's end of the tunnel does (`ukai_acp::ports::splice`).
+/// ends, as the client's end of the tunnel does
+/// (`ukai_gateway_client::ports::splice`).
 async fn splice(socket: WebSocket, tcp: TcpStream) {
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (mut tcp_rx, mut tcp_tx) = tcp.into_split();

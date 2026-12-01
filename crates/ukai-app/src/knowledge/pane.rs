@@ -2,10 +2,10 @@
 //! revision, or edited as a draft.
 
 use dioxus::prelude::*;
-use ukai_acp::knowledge::KnowledgeError;
 use ukai_core::review::{self, LineKind};
 use ukai_core::{PaneContent, PaneId, ProjectId};
 use ukai_domain::knowledge::{self, Note, NoteSpec, NoteWrite, Revision};
+use ukai_gateway_client::knowledge::KnowledgeError;
 
 use super::{
     PANE_EVERY, editor_label, explain, provenance_label, refresh, resolve, sources_label,

@@ -11,18 +11,20 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use ukai_acp::PortsEndpoint;
-use ukai_acp::ports::PortsError;
 use ukai_config::AgentSpec;
+use ukai_core::Placement;
 use ukai_core::browser::{new_previews, parse_target};
 use ukai_core::sidebar::{Fold, Node};
-use ukai_core::{Direction, PaneContent, PaneId, ProjectId, ReportSource};
+use ukai_core::{PaneContent, PaneId, ProjectId, ReportSource};
 use ukai_domain::ports::{PortListing, Preview};
+use ukai_gateway_client::PortsEndpoint;
+use ukai_gateway_client::ports::PortsError;
 
 use crate::follow::{Endpoints, Workspace, followed, relist, workspaces};
 use crate::icons::{Icon, Svg};
-use crate::layout::launch_target;
+use crate::layout::{beside_agent, open, open_in};
 use crate::projects::AppSignals;
+use crate::shortcuts::use_ime;
 use crate::sidebar::Head;
 use crate::text_field::use_text_field;
 
@@ -122,12 +124,8 @@ pub fn open_browser(
     path: String,
     source: ReportSource,
 ) {
-    let AppSignals {
-        mut layout,
-        mut projects,
-        ..
-    } = app;
-    layout.write().set_content(
+    open_in(
+        app,
         pane,
         PaneContent::Browser {
             project: project.clone(),
@@ -136,8 +134,6 @@ pub fn open_browser(
             source,
         },
     );
-    layout.write().focus(pane);
-    projects.write().select(project);
 }
 
 /// The browser pane already showing `port` of `source` in `project`.
@@ -162,44 +158,26 @@ fn browser_pane(
 /// else in a new one beside the agent's. The user's focus stays where it
 /// was; they may be typing elsewhere.
 fn show_preview(app: AppSignals, workspace: &Workspace, preview: &Preview) {
-    let mut layout = app.layout;
-    let source = workspace.source();
     let content = PaneContent::Browser {
         project: workspace.project.clone(),
         port: preview.port,
         path: preview.path.clone(),
-        source: source.clone(),
+        source: workspace.source(),
     };
-    let existing = browser_pane(&layout.peek(), &workspace.project, preview.port, &source);
-    if let Some(pane) = existing {
-        layout.write().set_content(pane, content);
-        return;
-    }
-    let (focused, anchor) = {
-        let current = layout.peek();
-        let anchor = current
-            .contents()
-            .find_map(|(pane, content)| match content {
-                PaneContent::Agent {
-                    project,
-                    agent,
-                    workspace: own,
-                    ..
-                } if Workspace::of(project, agent, own.as_ref()) == *workspace => Some(pane),
-                _ => None,
-            })
-            .unwrap_or_else(|| current.focused());
-        (current.focused(), anchor)
-    };
-    let mut current = layout.write();
-    if let Some(pane) = current.split(anchor, Direction::Horizontal) {
-        current.set_content(pane, content);
-        current.focus(focused);
-    }
+    let anchor = beside_agent(&app.layout.peek(), |content| match content {
+        PaneContent::Agent {
+            project,
+            agent,
+            workspace: own,
+            ..
+        } => Workspace::of(project, agent, own.as_ref()) == *workspace,
+        _ => false,
+    });
+    open(app, content, Placement::Beside(anchor));
 }
 
 /// Open `port` of `source` at `path`: focus the pane already on it, else
-/// open it where [`launch_target`] puts it.
+/// open one.
 fn launch_browser(
     app: AppSignals,
     project: &ProjectId,
@@ -207,13 +185,13 @@ fn launch_browser(
     path: String,
     source: ReportSource,
 ) {
-    let shown = browser_pane(&app.layout.peek(), project, port, &source);
-    if let Some(pane) = shown {
-        let mut layout = app.layout;
-        layout.write().focus(pane);
-    } else if let Some(pane) = launch_target(app) {
-        open_browser(app, pane, project, port, path, source);
-    }
+    let content = PaneContent::Browser {
+        project: project.clone(),
+        port,
+        path,
+        source,
+    };
+    open(app, content, Placement::Reuse);
 }
 
 /// One row of the sidebar: a port, what is known of it, and where a click
@@ -410,6 +388,7 @@ pub fn PortPrompt(on_open: EventHandler<(u16, String)>, on_cancel: EventHandler<
     let mut typed = use_signal(String::new);
     let mut invalid = use_signal(|| false);
     let field = use_text_field(move || typed.cloned());
+    let ime = use_ime();
     rsx! {
         div { class: "port-prompt",
             input {
@@ -424,15 +403,29 @@ pub fn PortPrompt(on_open: EventHandler<(u16, String)>, on_cancel: EventHandler<
                     typed.set(event.value());
                     invalid.set(false);
                 },
-                onkeydown: move |event| match event.key() {
-                    Key::Enter => {
-                        match parse_target(&typed.peek()) {
-                            Some(target) => on_open.call(target),
-                            None => invalid.set(true),
-                        }
+                oncompositionend: move |_| ime.end(),
+                onkeyup: move |_| ime.settle(),
+                // Enter and Escape are this field's: Escape must not also
+                // reach the app's `stop` and end the focused agent's turn.
+                onkeydown: move |event| {
+                    if ime.composing(&event) {
+                        event.stop_propagation();
+                        return;
                     }
-                    Key::Escape => on_cancel.call(()),
-                    _ => {}
+                    match event.key() {
+                        Key::Enter => {
+                            event.stop_propagation();
+                            match parse_target(&typed.peek()) {
+                                Some(target) => on_open.call(target),
+                                None => invalid.set(true),
+                            }
+                        }
+                        Key::Escape => {
+                            event.stop_propagation();
+                            on_cancel.call(());
+                        }
+                        _ => {}
+                    }
                 },
             }
             if invalid() {

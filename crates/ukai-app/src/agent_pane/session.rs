@@ -5,12 +5,13 @@ use std::rc::Rc;
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use ukai_acp::{
-    Checkout, FsRoot, PaneWorkspace, PermissionId, RestartEndpoint, SessionEvent, SessionEvents,
-    SessionHandle, SessionOptions, UpdateCheck,
+    FsRoot, PaneWorkspace, PermissionId, SessionEvent, SessionEvents, SessionHandle,
+    SessionOptions, UpdateCheck,
 };
 use ukai_core::config::ApplyDefaults;
 use ukai_core::permission::{self, Answer, Asked};
 use ukai_core::{Alert, Entry, PaneContent, PaneId, ProjectId, Status, Transcript};
+use ukai_gateway_client::{Checkout, RestartEndpoint};
 
 use super::{AgentSession, Composer, Lease, Sessions, branch};
 use crate::alert;

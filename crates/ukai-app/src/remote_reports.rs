@@ -1,11 +1,11 @@
 //! Reports of the workspaces gateway agents work in.
 //!
 //! A gateway agent writes its reports in its pod, not here (see
-//! [`ukai_acp::reports`]), so the app cannot scan a directory for them as it
-//! does for a project. It asks the gateway instead: [`Follow`] keeps the
-//! listing of every workspace an open agent pane uses, and of those the
-//! sidebar shows, and the sidebar, the palette, and a report pane read what
-//! it found rather than each polling on their own.
+//! [`ukai_gateway_client::reports`]), so the app cannot scan a directory for
+//! them as it does for a project. It asks the gateway instead: [`Follow`]
+//! keeps the listing of every workspace an open agent pane uses, and of
+//! those the sidebar shows, and the sidebar, the palette, and a report pane
+//! read what it found rather than each polling on their own.
 //!
 //! Each listing also says which sessions published its reports, so the
 //! sidebar can show the focused session's first (see
@@ -21,9 +21,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use ukai_acp::reports::{ReportsEndpoint, ReportsError};
 use ukai_config::AgentSpec;
 use ukai_core::publication::Sessions;
+use ukai_gateway_client::reports::{ReportsEndpoint, ReportsError};
 
 use crate::follow::{Endpoints, Workspace, followed, relist};
 use crate::projects::AppSignals;

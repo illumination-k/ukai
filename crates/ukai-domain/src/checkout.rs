@@ -1,6 +1,7 @@
 //! The checkout an agent works in, as the user reaches it: what a relay
 //! answers about its files, a command run in it, and its changes. Doing
-//! those, here or in a pod, is `ukai_acp::checkout`'s.
+//! those is `ukai_workspace::checkout`'s, and reaching a pod's through the
+//! gateway `ukai_gateway_client::checkout`'s.
 
 use std::time::Duration;
 

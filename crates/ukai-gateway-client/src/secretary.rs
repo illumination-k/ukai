@@ -8,12 +8,13 @@
 
 use std::time::Duration;
 
-use ukai_proto::gateway::v1 as gw;
-
-use crate::ResolveError;
-use crate::gateway::GatewayAgent;
+use ukai_acp::ResolveError;
 use ukai_config::{AgentSpec, Source};
 use ukai_domain::secretary::RunningWorkspace;
+use ukai_proto::gateway::v1 as gw;
+
+use crate::gateway::AgentEndpoint;
+use crate::grpc::Channel;
 
 /// How long a start may take: the gateway may have to start the pod, which
 /// can mean pulling its image and cloning.
@@ -48,21 +49,22 @@ impl From<tonic::Status> for SecretaryError {
 /// The gateway's `WorkspaceSecretary`, from a secretary's pod.
 #[derive(Debug, Clone)]
 pub struct SecretaryEndpoint {
-    channel: crate::grpc::Channel,
+    gateway: AgentEndpoint,
 }
 
-type Client = gw::workspace_secretary_client::WorkspaceSecretaryClient<crate::grpc::Channel>;
+type Client = gw::workspace_secretary_client::WorkspaceSecretaryClient<Channel>;
 
 impl SecretaryEndpoint {
     /// The gateway at `gateway` (e.g. `http://ukai-gateway`), with the
     /// relay's `token`.
     pub fn for_workspace(gateway: &str, token: &str) -> Result<Self, ResolveError> {
-        let (channel, _) = crate::grpc::pod_channel(gateway, token, START_TIMEOUT)?;
-        Ok(Self { channel })
+        Ok(Self {
+            gateway: AgentEndpoint::for_workspace(gateway, token, START_TIMEOUT)?,
+        })
     }
 
     fn client(&self) -> Client {
-        Client::new(self.channel.clone())
+        Client::new(self.gateway.channel())
     }
 
     pub async fn list(&self) -> Result<Vec<gw::RunningWorkspace>, SecretaryError> {
@@ -180,7 +182,7 @@ const OVERVIEW_TIMEOUT: Duration = Duration::from_secs(15);
 /// (`Agents.Workspaces`, with the gateway's token).
 #[derive(Debug, Clone)]
 pub struct OverviewEndpoint {
-    channel: crate::grpc::Channel,
+    gateway: AgentEndpoint,
 }
 
 impl OverviewEndpoint {
@@ -189,16 +191,11 @@ impl OverviewEndpoint {
         spec: &AgentSpec,
         lookup: impl Fn(Source, &str) -> Option<String> + Copy,
     ) -> Result<Option<Self>, ResolveError> {
-        let Some(agent) = GatewayAgent::resolve(spec, lookup)? else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            channel: agent.channel(OVERVIEW_TIMEOUT)?,
-        }))
+        Ok(AgentEndpoint::resolve(spec, lookup, OVERVIEW_TIMEOUT)?.map(|gateway| Self { gateway }))
     }
 
     pub async fn list(&self) -> Result<Vec<RunningWorkspace>, SecretaryError> {
-        Ok(gw::agents_client::AgentsClient::new(self.channel.clone())
+        Ok(gw::agents_client::AgentsClient::new(self.gateway.channel())
             .workspaces(gw::ListWorkspacesRequest {})
             .await?
             .into_inner()

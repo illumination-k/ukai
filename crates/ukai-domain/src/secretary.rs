@@ -2,7 +2,7 @@
 //! `docs/design.md`): what a relay answers about its sessions at
 //! [`SESSIONS_PATH`], which the gateway reads. [`marked`] is how a
 //! secretary's prompt reads in the session it goes to, and [`unmarked`] how
-//! the app tells it apart. The clients are `ukai_acp::secretary`'s.
+//! the app tells it apart. The clients are `ukai_gateway_client::secretary`'s.
 
 use serde::{Deserialize, Serialize};
 use ukai_proto::gateway::v1 as gw;

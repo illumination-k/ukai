@@ -16,9 +16,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tonic::Code;
 use tonic::transport::Channel;
-use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_config::{AgentSpec, WorkspaceScope};
 use ukai_domain::knowledge::{NoteSpec, NoteWrite};
+use ukai_gateway_client::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_proto::knowledge::v1 as pb;
 use ukai_proto::knowledge::v1::knowledge_store_client::KnowledgeStoreClient;
 
@@ -288,7 +288,7 @@ async fn the_gateway_answers_its_tokens_only() {
 #[tokio::test]
 #[ignore = "needs a cluster: e2e/gateway/run.sh"]
 async fn the_app_lists_the_running_workspaces() {
-    use ukai_acp::secretary::OverviewEndpoint;
+    use ukai_gateway_client::secretary::OverviewEndpoint;
 
     let overview = |token: &str| {
         OverviewEndpoint::resolve(&agent_spec(token), |_, _| None)
@@ -321,8 +321,8 @@ fn agent_spec(token: &str) -> AgentSpec {
 #[tokio::test]
 #[ignore = "needs a cluster: e2e/gateway/run.sh"]
 async fn schedules_are_kept_through_the_gateway() {
-    use ukai_acp::schedules::{SchedulesEndpoint, SchedulesError};
     use ukai_domain::schedule::{ScheduleSpec, Task};
+    use ukai_gateway_client::schedules::{SchedulesEndpoint, SchedulesError};
 
     let token = env("UKAI_E2E_GATEWAY_TOKEN");
     let schedules = SchedulesEndpoint::resolve(&agent_spec(&token), |_, _| None)
@@ -397,12 +397,12 @@ async fn a_workspace_that_is_not_running_is_left_alone() {
     use std::path::Path;
 
     use ukai_acp::PaneWorkspace;
-    use ukai_acp::checkout::{Checkout, CheckoutError};
-    use ukai_acp::flows::FlowError;
-    use ukai_acp::ports::{PortsEndpoint, PortsError};
-    use ukai_acp::updates::RestartEndpoint;
     use ukai_domain::checkout::DiffBase;
     use ukai_domain::flow::Order;
+    use ukai_gateway_client::RestartEndpoint;
+    use ukai_gateway_client::checkout::{Checkout, CheckoutError};
+    use ukai_gateway_client::flows::FlowError;
+    use ukai_gateway_client::ports::{PortsEndpoint, PortsError};
 
     let token = env("UKAI_E2E_GATEWAY_TOKEN");
     let pane = PaneWorkspace {
@@ -417,7 +417,7 @@ async fn a_workspace_that_is_not_running_is_left_alone() {
     assert!(matches!(ports, Err(PortsError::Gone)), "{ports:?}");
     // Nor do the runs of its flows: listing them, reading one, or a message
     // to one.
-    let flows = ukai_acp::Flows::resolve(&agent_spec(&token), |_, _| None, Some(&pane))
+    let flows = ukai_gateway_client::Flows::resolve(&agent_spec(&token), |_, _| None, Some(&pane))
         .unwrap_or_else(|e| panic!("{e}"))
         .unwrap_or_else(|| panic!("a gateway agent has flows"));
     let listed = flows.list().await;
@@ -469,14 +469,18 @@ async fn a_workspace_that_is_not_running_is_left_alone() {
     );
     // Nor does deleting a report: with no pod and no copy of its reports,
     // there is none, which is what was asked for.
-    let deleted = ukai_acp::ReportsEndpoint::resolve(&agent_spec(&token), |_, _| None, Some(&pane))
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap_or_else(|| panic!("a gateway agent has reports"))
-        .remove("/reports/run.html")
-        .await;
+    let deleted = ukai_gateway_client::ReportsEndpoint::resolve(
+        &agent_spec(&token),
+        |_, _| None,
+        Some(&pane),
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+    .unwrap_or_else(|| panic!("a gateway agent has reports"))
+    .remove("/reports/run.html")
+    .await;
     assert!(deleted.is_ok(), "{deleted:?}");
     // Nor does opening a terminal there.
-    let terminal = ukai_acp::terminal::TerminalEndpoint::resolve(
+    let terminal = ukai_gateway_client::terminal::TerminalEndpoint::resolve(
         &agent_spec(&token),
         |_, _| None,
         Some(&pane),
@@ -486,7 +490,10 @@ async fn a_workspace_that_is_not_running_is_left_alone() {
     .connect(ukai_domain::terminal::Size::default())
     .await;
     assert!(
-        matches!(terminal, Err(ukai_acp::terminal::TerminalError::NotRunning)),
+        matches!(
+            terminal,
+            Err(ukai_gateway_client::terminal::TerminalError::NotRunning)
+        ),
         "{:?}",
         terminal.map(|_| ())
     );

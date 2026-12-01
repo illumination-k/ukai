@@ -10,7 +10,9 @@
 //! project, and with a previews file it lets the agent open its servers in a
 //! pane.
 //!
-//! In a gateway's pod, `UKAI_GATEWAY_URL` is where the gateway is reached.
+//! In a gateway's pod, `UKAI_GATEWAY_URL` is where the gateway is reached,
+//! and `UKAI_ROLE` says what the agent is there for (`ukai_domain::role`),
+//! which the relay hands its MCP server as `--role`.
 //! There the relay is PID 1, so it runs itself again as its child and stays
 //! as that child's init (`ukai_relay::init`).
 
@@ -20,7 +22,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use ukai_acp::knowledge::KnowledgeEndpoint;
+use ukai_domain::relay::{GATEWAY_URL_ENV, RELAY_PORT};
+use ukai_domain::role::{ROLE_ENV, Role};
+use ukai_gateway_client::knowledge::KnowledgeEndpoint;
+use ukai_relay::mcp;
 use ukai_relay::server::{Options, run};
 
 #[derive(Debug, Parser)]
@@ -34,7 +39,7 @@ struct Cli {
     #[command(subcommand)]
     mode: Option<Mode>,
     /// Where to serve `/acp`, `/reports` and `/health`.
-    #[arg(long, default_value = "0.0.0.0:7070")]
+    #[arg(long, default_value_t = SocketAddr::from(([0, 0, 0, 0], RELAY_PORT)))]
     listen: SocketAddr,
     /// Exit after this many seconds with no client connected and no turn
     /// running.
@@ -46,16 +51,13 @@ struct Cli {
     snapshot_trigger: Option<PathBuf>,
     /// The gateway that started this relay's pod, whose knowledge of the
     /// project the MCP server hands the agent.
-    #[arg(long, env = "UKAI_GATEWAY_URL")]
+    #[arg(long, env = GATEWAY_URL_ENV)]
     gateway: Option<String>,
-    /// The agent is the gateway's secretary, which reads and prompts the
-    /// other workspaces.
-    #[arg(long, env = "UKAI_SECRETARY")]
-    secretary: bool,
-    /// The agent is the project's researcher, which gathers what bears on
-    /// it from outside.
-    #[arg(long, env = "UKAI_RESEARCHER")]
-    researcher: bool,
+    /// What the agent is there for: `worker`, `secretary` (reads and
+    /// prompts the other workspaces), or `researcher` (gathers what bears on
+    /// the project from outside).
+    #[arg(long, env = ROLE_ENV, default_value_t = Role::Worker)]
+    role: Role,
     /// MCP servers every session gets beside the relay's own, as the
     /// gateway wrote them (`ukai_domain::mcp_servers`).
     #[arg(long, env = ukai_domain::mcp_servers::SERVERS_ENV, hide_env_values = true)]
@@ -86,15 +88,11 @@ enum Mode {
         /// for publishing reports through the gateway.
         #[arg(long)]
         sessions: Option<PathBuf>,
-        /// Offer the secretary's tools, through the gateway.
-        #[arg(long)]
-        secretary: bool,
-        /// Offer the tools that run ayaito flows in the checkout.
-        #[arg(long)]
-        flows: bool,
-        /// Tell the agent how a researcher works.
-        #[arg(long)]
-        researcher: bool,
+        /// The agent's role: a worker is offered the tools that run ayaito
+        /// flows in the checkout, a secretary the secretary's (through the
+        /// gateway), and a researcher is told how a run of research goes.
+        #[arg(long, default_value_t = Role::Worker)]
+        role: Role,
     },
 }
 
@@ -141,9 +139,7 @@ async fn serve(cli: Cli) -> ExitCode {
         previews,
         review,
         sessions,
-        secretary,
-        flows,
-        researcher,
+        role,
     }) = cli.mode
     {
         let key = std::env::var(ukai_relay::hub::SESSION_KEY_ENV)
@@ -151,17 +147,9 @@ async fn serve(cli: Cli) -> ExitCode {
             .filter(|key| !key.is_empty());
         // With the relay's record of sessions, it wakes this server's
         // session when a run it started ends.
-        let flows = flows.then(|| ukai_relay::mcp::flows::Offer {
-            waking: sessions
-                .clone()
-                .map(|sessions| ukai_relay::mcp::flows::Waking {
-                    sessions,
-                    key: key.clone(),
-                }),
-        });
-        let publishing = match (&gateway, &token, sessions) {
+        let publishing = match (&gateway, &token, sessions.clone()) {
             (Some(gateway), Some(token), Some(sessions)) => {
-                match ukai_acp::reports::PublishEndpoint::for_workspace(gateway, token) {
+                match ukai_gateway_client::reports::PublishEndpoint::for_workspace(gateway, token) {
                     Ok(endpoint) => Some(ukai_relay::mcp::Publishing {
                         publisher: Box::new(endpoint),
                         sessions,
@@ -187,25 +175,44 @@ async fn serve(cli: Cli) -> ExitCode {
             }
             _ => None,
         };
-        let secretary = match (secretary, &gateway, &token) {
-            (true, Some(gateway), Some(token)) => {
-                match ukai_acp::secretary::SecretaryEndpoint::for_workspace(gateway, token) {
-                    Ok(endpoint) => {
-                        Some(Box::new(endpoint) as Box<dyn ukai_relay::mcp::secretary::Secretary>)
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "cannot reach the gateway for the secretary's tools");
-                        None
+        let mut session = mcp::Session::default();
+        if let Some(previews) = previews {
+            session = session.with_previews(previews);
+        }
+        if let Some(review) = review {
+            session = session.with_review(review);
+        }
+        if let Some(publishing) = publishing {
+            session = session.with_publishing(publishing);
+        }
+        match role {
+            // With the relay's record of sessions, it wakes this server's
+            // session when a run it started ends.
+            Role::Worker => {
+                session = session.with_kit(mcp::flows::Offer {
+                    waking: sessions.map(|sessions| mcp::flows::Waking {
+                        sessions,
+                        key: key.clone(),
+                    }),
+                });
+            }
+            // Only a secretary with the gateway to reach has the tools its
+            // role needs.
+            Role::Secretary => {
+                if let (Some(gateway), Some(token)) = (&gateway, &token) {
+                    match ukai_gateway_client::secretary::SecretaryEndpoint::for_workspace(
+                        gateway, token,
+                    ) {
+                        Ok(endpoint) => session = session.with_secretary(Box::new(endpoint)),
+                        Err(error) => {
+                            tracing::warn!(%error, "cannot reach the gateway for the secretary's tools");
+                        }
                     }
                 }
             }
-            _ => None,
-        };
-        return match ukai_relay::mcp::serve(
-            &root, notes, previews, review, publishing, secretary, flows, researcher,
-        )
-        .await
-        {
+            Role::Researcher => session = session.with_researcher(),
+        }
+        return match mcp::serve(&root, notes, session).await {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 tracing::error!(%error, "mcp server failed");
@@ -225,7 +232,7 @@ async fn serve(cli: Cli) -> ExitCode {
         command: program,
         args: command.collect(),
         snapshot_trigger: cli.snapshot_trigger,
-        role: ukai_relay::mcp::Role::of(cli.secretary, cli.researcher),
+        role: cli.role,
         mcp_servers: cli
             .mcp_servers
             .filter(|text| !text.trim().is_empty())
@@ -285,7 +292,7 @@ mod tests {
     fn mcp_needs_no_agent() {
         let cli = parse(&["mcp", "--root", "/workspace"]).unwrap_or_else(|e| panic!("{e}"));
         assert!(
-            matches!(cli.mode, Some(Mode::Mcp { root, gateway: None, previews: None, review: None, sessions: None, secretary: false, flows: false, researcher: false }) if root == std::path::Path::new("/workspace"))
+            matches!(cli.mode, Some(Mode::Mcp { root, gateway: None, previews: None, review: None, sessions: None, role: Role::Worker }) if root == std::path::Path::new("/workspace"))
         );
         let cli =
             parse(&["mcp", "--gateway", "http://ukai-gateway"]).unwrap_or_else(|e| panic!("{e}"));

@@ -41,6 +41,8 @@ ukai-proto = { workspace = true }
 [dev-dependencies]
 rstest = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+# The clients `tests/e2e.rs` checks the gateway with.
+ukai-gateway-client = { workspace = true }
 
 [lints]
 workspace = true

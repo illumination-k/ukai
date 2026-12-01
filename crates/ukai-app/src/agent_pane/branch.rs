@@ -4,10 +4,10 @@
 
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
-use ukai_acp::Checkout;
-use ukai_acp::checkout::CheckoutError;
 use ukai_core::branch::{self, SessionKey, Switched, Target};
 use ukai_core::{Entry, PaneContent, PaneId, Status};
+use ukai_gateway_client::Checkout;
+use ukai_gateway_client::checkout::CheckoutError;
 
 use super::session::{checkout_for, connect};
 use crate::projects::AppSignals;

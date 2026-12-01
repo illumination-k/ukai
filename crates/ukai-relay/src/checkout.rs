@@ -5,20 +5,20 @@
 //! workspace (`ukai.gateway.v1.Files` and `Commands`):
 //!
 //! - `GET /files` … the checkout's files, as git would see them
-//!   ([`ukai_acp::checkout::list_files`]).
+//!   ([`ukai_workspace::checkout::list_files`]).
 //! - `POST /run` … a command (`{"command": "…"}`) run with the shell in the
 //!   checkout, answered once it ends with its output and exit code
-//!   ([`ukai_acp::checkout::run`]). It runs as the agent does, with nothing
-//!   the agent could not do itself.
+//!   ([`ukai_workspace::checkout::run`]). It runs as the agent does, with
+//!   nothing the agent could not do itself.
 //! - `GET /diff?base=branch|uncommitted` … the checkout's changes
-//!   ([`ukai_acp::checkout::diff`]), with the agent's review of them when it
-//!   wrote one (`crate::review`); 422 with what is wrong when there are none
-//!   to show, as in a checkout that is not a git repository.
+//!   ([`ukai_workspace::checkout::diff`]), with the agent's review of them
+//!   when it wrote one (`crate::review`); 422 with what is wrong when there
+//!   are none to show, as in a checkout that is not a git repository.
 //! - `POST /upload?name=…` … a file the user attached to a prompt, the body,
-//!   kept outside the checkout ([`ukai_acp::checkout::store_upload`]) and
-//!   answered with its path, which the prompt then links: the agent cannot
-//!   read the user's machine. 422 for one without a name, 413 for one over
-//!   [`ukai_domain::checkout::MAX_UPLOAD_BYTES`].
+//!   kept outside the checkout ([`ukai_workspace::checkout::store_upload`])
+//!   and answered with its path, which the prompt then links: the agent
+//!   cannot read the user's machine. 422 for one without a name, 413 for one
+//!   over [`ukai_domain::checkout::MAX_UPLOAD_BYTES`].
 //!
 //! All want the relay's token, like everything but `/health`.
 
@@ -30,11 +30,11 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use ukai_acp::checkout;
 use ukai_domain::checkout::{
     DIFF_PATH, DiffQuery, FILES_PATH, MAX_UPLOAD_BYTES, RUN_PATH, RunRequest, UPLOAD_PATH,
     UploadQuery, Uploaded,
 };
+use ukai_workspace::checkout;
 
 /// The relay's working directory: the checkout the agent works in, and the
 /// file the agent's review of it is kept in.

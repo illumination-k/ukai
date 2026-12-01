@@ -5,14 +5,15 @@ use std::time::Instant;
 
 use dioxus::html::HasFileData;
 use dioxus::prelude::*;
-use ukai_acp::checkout::CheckoutError;
-use ukai_acp::{Attachment, Checkout, Prompt};
+use ukai_acp::{Attachment, Prompt};
 use ukai_core::attachment::Attach;
 use ukai_core::composer::{self as suggest, Files, Suggestions};
 use ukai_core::keymap::{Action, Scope};
 use ukai_core::mention::{self, Mention};
 use ukai_core::recall::{self, Recall};
 use ukai_core::{PaneId, Queued, Sent, Status, Transcript, review, shell, slash, usage_label};
+use ukai_gateway_client::Checkout;
+use ukai_gateway_client::checkout::CheckoutError;
 
 use super::config::ConfigControls;
 use super::{Composer, Lease, Pending, stop_turn, use_lease, use_transcript};
@@ -127,6 +128,7 @@ pub(super) fn ComposerView(pane: PaneId) -> Element {
     let stop_title = shortcuts.title("Stop", Action::Stop);
     let (mic_class, mic_label) = match &*dictation.read() {
         Dictation::Idle => ("icon mic", "Dictate"),
+        #[cfg(feature = "voice")]
         Dictation::Recording(_) => ("icon mic recording", "Stop dictating"),
         Dictation::Transcribing => ("icon mic transcribing", "Transcribing…"),
     };
@@ -263,11 +265,13 @@ pub(super) fn ComposerView(pane: PaneId) -> Element {
                         onclick: move |_| pick_attachments(&pick_lease, pick_checkout.clone()),
                         Svg { icon: Icon::Paperclip }
                     }
-                    button {
-                        class: mic_class,
-                        title: "{mic_title}",
-                        onclick: move |_| voice::toggle(&voice, dictation, draft, error, mic_lease.clone()),
-                        Svg { icon: Icon::Mic }
+                    if voice::AVAILABLE {
+                        button {
+                            class: mic_class,
+                            title: "{mic_title}",
+                            onclick: move |_| voice::toggle(&voice, dictation, draft, error, mic_lease.clone()),
+                            Svg { icon: Icon::Mic }
+                        }
                     }
                     if !config.is_empty() {
                         ConfigControls { pane, options: config, disabled: !writable }

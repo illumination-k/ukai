@@ -5,8 +5,8 @@ use std::future::Future;
 use std::path::Path;
 
 use serde_json::Value;
-use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_domain::knowledge::{Editor, Note, NoteSpec, NoteSummary, NoteWrite};
+use ukai_gateway_client::knowledge::{KnowledgeEndpoint, KnowledgeError};
 
 use super::{
     DELETE_KNOWLEDGE, LIST_KNOWLEDGE, READ_KNOWLEDGE, SESSION_CHANGES, Session, WRITE_KNOWLEDGE,

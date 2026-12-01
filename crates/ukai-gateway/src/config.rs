@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+pub use ukai_domain::role::Role;
 
 /// The whole `gateway.toml` document.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -63,14 +64,12 @@ pub struct KubernetesAgent {
     /// every agent naming the same one, whatever repository it works on;
     /// the agent's repository when absent.
     pub knowledge: Option<String>,
-    /// The agent is a secretary: its pod may read and prompt the other
-    /// workspaces' sessions (see "秘書" in `docs/design.md`).
+    /// What the agent is there for: `worker` (the default), `secretary`,
+    /// whose pod may read and prompt the other workspaces' sessions (see
+    /// "秘書" in `docs/design.md`), or `researcher`, which gathers what
+    /// bears on the project from outside it (see "調査係").
     #[serde(default)]
-    pub secretary: bool,
-    /// The agent is a researcher: it gathers what bears on the project
-    /// from outside it (see "調査係" in `docs/design.md`).
-    #[serde(default)]
-    pub researcher: bool,
+    pub role: Role,
     /// MCP servers the agent starts with every session, beside ukai's own,
     /// by name: how it reaches services outside the pod.
     #[serde(default)]
@@ -254,8 +253,6 @@ pub enum Problem {
         ukai_domain::mcp_servers::NAME_MAX
     )]
     InvalidMcpServerName { context: String, name: String },
-    #[error("{context}: an agent is a secretary or a researcher, not both")]
-    RoleConflict { context: String },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -305,13 +302,6 @@ fn validate(context: &str, agent: &KubernetesAgent, problems: &mut Vec<Problem>)
                 value: value.clone(),
             });
         }
-    }
-    if agent.secretary && agent.researcher {
-        // One reads the user's sessions and the other reads the open web:
-        // what the second is told to do must not reach what the first can.
-        problems.push(Problem::RoleConflict {
-            context: context.to_owned(),
-        });
     }
     for (name, server) in &agent.mcp_servers {
         if !ukai_domain::mcp_servers::valid_name(name) {

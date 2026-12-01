@@ -1,6 +1,6 @@
 //! `!` in the composer: a command the user runs in the agent's checkout
-//! (`ukai_acp::checkout`), shown in the transcript and sent to the agent
-//! with the next prompt, so it knows what the user saw.
+//! (`ukai_gateway_client::checkout`), shown in the transcript and sent to the
+//! agent with the next prompt, so it knows what the user saw.
 
 use ukai_domain::checkout::CommandOutput;
 

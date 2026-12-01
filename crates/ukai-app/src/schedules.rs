@@ -13,15 +13,16 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 use time::{OffsetDateTime, UtcOffset};
-use ukai_acp::schedules::{SchedulesEndpoint, SchedulesError};
 use ukai_acp::{PaneWorkspace, WorkspaceScope};
 use ukai_config::AgentSpec;
+use ukai_core::Placement;
 use ukai_core::{PaneContent, ProjectId};
 use ukai_domain::schedule::{Outcome, ScheduleInfo};
+use ukai_gateway_client::schedules::{SchedulesEndpoint, SchedulesError};
 
 use crate::agent_pane::connect;
 use crate::follow::Workspace;
-use crate::layout::launch_target;
+use crate::layout::{launch_target, open};
 use crate::projects::AppSignals;
 
 mod pane;
@@ -52,32 +53,18 @@ fn refresh(app: AppSignals) {
     *revision.write() += 1;
 }
 
-/// Show a schedule (or a new one, with `schedule` `None`) where
-/// [`launch_target`] puts it, or focus the pane that already shows it.
+/// Show a schedule (or a new one, with `schedule` `None`): focus the pane
+/// that already shows it, else open one.
 pub fn open_schedule(app: AppSignals, project: &ProjectId, agent: &str, schedule: Option<String>) {
-    let mut layout = app.layout;
-    let shown = schedule.as_ref().and_then(|id| {
-        layout.peek().contents().find_map(|(pane, content)| {
-            matches!(content, PaneContent::Schedule { schedule: Some(s), .. } if s == id)
-                .then_some(pane)
-        })
-    });
-    if let Some(pane) = shown {
-        layout.write().focus(pane);
-        return;
-    }
-    if let Some(pane) = launch_target(app) {
-        let mut layout = layout.write();
-        layout.set_content(
-            pane,
-            PaneContent::Schedule {
-                project: project.clone(),
-                agent: agent.to_owned(),
-                schedule,
-            },
-        );
-        layout.focus(pane);
-    }
+    open(
+        app,
+        PaneContent::Schedule {
+            project: project.clone(),
+            agent: agent.to_owned(),
+            schedule,
+        },
+        Placement::Reuse,
+    );
 }
 
 /// Open the session of a prompt run in a pane, in the schedule's workspace.

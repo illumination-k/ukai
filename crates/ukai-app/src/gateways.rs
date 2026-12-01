@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
-use ukai_acp::GatewayEndpoint;
 use ukai_core::ProjectId;
 use ukai_core::launch::GatewayListing;
+use ukai_gateway_client::GatewayEndpoint;
 
 use crate::projects::AppSignals;
 

@@ -18,7 +18,7 @@ use ukai_proto::reports::v1 as pb;
 use ukai_proto::reports::v1::report_store_client::ReportStoreClient;
 
 use crate::Gateway;
-use crate::knowledge::{answer, request};
+use crate::store_client::{answer, request};
 
 /// The reports side of `ukai-store`, at the address the gateway was given.
 #[derive(Clone)]
@@ -29,9 +29,9 @@ pub struct ReportsClient {
 }
 
 impl ReportsClient {
-    /// A client of the store at `url`; see [`crate::knowledge::connect`].
+    /// A client of the store at `url`; see [`crate::store_client::connect`].
     pub fn new(url: &str, token: &str) -> Result<Self, String> {
-        let (channel, token) = crate::knowledge::connect(url, token)?;
+        let (channel, token) = crate::store_client::connect(url, token)?;
         Ok(Self {
             client: ReportStoreClient::new(channel),
             token,
@@ -121,7 +121,7 @@ impl gw::workspace_reports_server::WorkspaceReports for PodReports {
                 "this gateway keeps no store: set UKAI_STORE_URL and UKAI_STORE_TOKEN",
             )
         })?;
-        let pod = crate::knowledge::pod_asking(&self.gateway, &request).await?;
+        let pod = crate::access::pod_asking(&self.gateway, &request).await?;
         let request = request.into_inner();
         let publication = pb::Publication {
             session: request.session,

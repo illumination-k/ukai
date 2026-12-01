@@ -10,35 +10,26 @@
 //! ([`Store`]), starts a run as a process of its own ([`start`]) and passes
 //! messages to its agents through ayaito's own command line ([`order`]):
 //! what the relay serves next to `/acp` for the agent's workspace, and what
-//! the app does itself for a project on this machine. [`Flows`] is either,
-//! as a pane reads it; `ukai_domain::flow` says what the files mean.
+//! the app does itself for a project on this machine
+//! (`ukai_gateway_client::flows::Flows` is either, as a pane reads it);
+//! `ukai_domain::flow` says what the files mean.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
-use ukai_config::{AgentSpec, Source};
 use ukai_domain::flow::{
     FlowListing, MAX_CHUNK, Order, Ordered, RUNS_LISTED, RunChunk, RunState, RunSummary,
     StartRequest, run_id,
 };
 use ukai_domain::metrics::FlowRunRecord;
-use ukai_proto::gateway::v1 as gw;
-use ukai_proto::gateway::v1::flows_client::FlowsClient;
-
-use crate::gateway::GatewayAgent;
-use crate::grpc::{self, Channel};
-use crate::{PaneWorkspace, ResolveError};
 
 /// How much of a run's result a read carries.
 const MAX_RESULT: usize = 64 * 1024;
 
-/// How long a listing or a read may take.
-const TIMEOUT: Duration = Duration::from_secs(20);
-
 /// How long ayaito may take to pass an order on.
-const ORDER_TIMEOUT: Duration = Duration::from_secs(20);
+pub const ORDER_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FlowError {
@@ -51,22 +42,6 @@ pub enum FlowError {
     Refused(String),
     #[error("{0}")]
     Failed(String),
-}
-
-impl From<tonic::Status> for FlowError {
-    fn from(status: tonic::Status) -> Self {
-        if status.code() == tonic::Code::Aborted {
-            // What the relay said of the request, word for word.
-            return Self::Refused(status.message().to_owned());
-        }
-        match grpc::Failure::from(status) {
-            grpc::Failure::Unreachable(why) => Self::Unreachable(why),
-            grpc::Failure::NotRunning => Self::NotRunning,
-            grpc::Failure::NotFound => Self::Failed("the gateway has no such agent".to_owned()),
-            grpc::Failure::Denied(why) | grpc::Failure::Failed(why) => Self::Failed(why),
-            grpc::Failure::TooMany => Self::Failed("too many requests".to_owned()),
-        }
-    }
 }
 
 fn io(what: &str, error: &std::io::Error) -> FlowError {
@@ -561,123 +536,6 @@ pub async fn order(
         .find(|text| !text.is_empty())
         .unwrap_or_else(|| "ayaito refused".to_owned());
     Err(FlowError::Refused(why))
-}
-
-/// Where a pane's flows run: where its agent works.
-#[derive(Debug, Clone)]
-pub enum Flows {
-    /// The project root on this machine.
-    Local(PathBuf),
-    /// A gateway agent's workspace, in its pod.
-    Gateway(GatewayFlows),
-}
-
-#[derive(Debug, Clone)]
-pub struct GatewayFlows {
-    channel: Channel,
-    root: String,
-    agent: String,
-    workspace: gw::Workspace,
-}
-
-impl PartialEq for Flows {
-    /// Two are the same when they reach the same checkout.
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Local(one), Self::Local(other)) => one == other,
-            (Self::Gateway(one), Self::Gateway(other)) => {
-                (&one.root, &one.agent, &one.workspace)
-                    == (&other.root, &other.agent, &other.workspace)
-            }
-            _ => false,
-        }
-    }
-}
-
-impl Flows {
-    /// The flows of `workspace` for the gateway agent `spec`; `None` for
-    /// any other agent, whose flows are the project's own
-    /// ([`Flows::Local`]).
-    pub fn resolve(
-        spec: &AgentSpec,
-        lookup: impl Fn(Source, &str) -> Option<String> + Copy,
-        workspace: Option<&PaneWorkspace>,
-    ) -> Result<Option<Self>, ResolveError> {
-        let Some(agent) = GatewayAgent::resolve(spec, lookup)? else {
-            return Ok(None);
-        };
-        Ok(Some(Self::Gateway(GatewayFlows {
-            channel: agent.channel(TIMEOUT + ORDER_TIMEOUT)?,
-            workspace: agent.gateway.workspace(workspace),
-            root: agent.root,
-            agent: agent.id,
-        })))
-    }
-
-    pub async fn list(&self) -> Result<FlowListing, FlowError> {
-        match self {
-            Self::Local(root) => {
-                let store = Store::of(root).await;
-                blocking(move || Ok(store.list())).await
-            }
-            Self::Gateway(gateway) => {
-                let request = gw::ListFlowsRequest {
-                    agent: gateway.agent.clone(),
-                    workspace: Some(gateway.workspace.clone()),
-                };
-                let listing = FlowsClient::new(gateway.channel.clone())
-                    .list(request)
-                    .await?
-                    .into_inner();
-                Ok(listing.into())
-            }
-        }
-    }
-
-    /// The graph of `run` and its events from `after` on.
-    pub async fn read(&self, run: &str, after: u64) -> Result<RunChunk, FlowError> {
-        match self {
-            Self::Local(root) => {
-                let store = Store::of(root).await;
-                let run = run.to_owned();
-                blocking(move || store.read(&run, after)).await
-            }
-            Self::Gateway(gateway) => {
-                let request = gw::ReadFlowRequest {
-                    agent: gateway.agent.clone(),
-                    workspace: Some(gateway.workspace.clone()),
-                    run: run.to_owned(),
-                    after,
-                };
-                let chunk = FlowsClient::new(gateway.channel.clone())
-                    .read(request)
-                    .await?
-                    .into_inner();
-                Ok(chunk.into())
-            }
-        }
-    }
-
-    /// Tell `run` something; see [`Order`].
-    pub async fn order(&self, run: &str, sent: Order) -> Result<Ordered, FlowError> {
-        match self {
-            Self::Local(root) => order(root, &Store::of(root).await, run, &sent).await,
-            Self::Gateway(gateway) => {
-                let request = gw::OrderFlowRequest {
-                    agent: gateway.agent.clone(),
-                    workspace: Some(gateway.workspace.clone()),
-                    run: run.to_owned(),
-                    node: sent.node,
-                    message: sent.message,
-                };
-                let ordered = FlowsClient::new(gateway.channel.clone())
-                    .order(request)
-                    .await?
-                    .into_inner();
-                Ok(Ordered { said: ordered.said })
-            }
-        }
-    }
 }
 
 /// Run `work` on the store, which reads files, off the threads that serve

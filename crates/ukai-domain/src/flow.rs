@@ -7,8 +7,9 @@
 //! says). This module reads both and says what a run is at: [`view`] lays the
 //! events over the graph, giving every node its state, for the pane and for
 //! the agent that asks how its run goes. Placing the graph's nodes and edges
-//! in a pane is `ukai_core::flow`'s; reading the files, and reaching the run
-//! of a gateway workspace, is `ukai_acp::flows`.
+//! in a pane is `ukai_core::flow`'s; reading the files is
+//! `ukai_workspace::flows`, and reaching the run of a gateway workspace
+//! `ukai_gateway_client::flows`.
 //!
 //! Both files are another program's, which changes between its releases:
 //! what is not understood is skipped rather than refused — a node of an

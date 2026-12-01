@@ -1,0 +1,40 @@
+[package]
+name = "ukai-gateway-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Clients of what a ukai gateway agent offers besides its ACP session"
+
+[dependencies]
+futures = { workspace = true }
+http-body-util = { workspace = true }
+percent-encoding = { workspace = true }
+reqwest = { workspace = true, features = ["json", "rustls"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util"] }
+# Only the framing: the tunnel's upgrade goes through reqwest, which has the
+# agent's TLS configuration and headers.
+tokio-tungstenite = { workspace = true, features = ["handshake"] }
+# The gateway's gRPC services, spoken as gRPC-Web over reqwest (`grpc`).
+tonic = { workspace = true }
+tonic-web = { workspace = true }
+tower = { workspace = true }
+tracing = { workspace = true }
+ukai-acp = { workspace = true }
+ukai-config = { workspace = true }
+ukai-domain = { workspace = true }
+ukai-proto = { workspace = true }
+ukai-workspace = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true }
+rstest = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

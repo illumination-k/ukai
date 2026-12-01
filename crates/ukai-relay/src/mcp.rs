@@ -35,20 +35,18 @@
 //! session.
 //!
 //! In a gateway's pod it also hands the agent the knowledge the gateway
-//! keeps for the project (`ukai_acp::knowledge`): a project `gateway.toml`
-//! names, whose repositories share it, or else the agent's repository: the notes so far in
+//! keeps for the project (`ukai_gateway_client::knowledge`): a project
+//! `gateway.toml` names, whose repositories share it, or else the agent's repository: the notes so far in
 //! the instructions (those on demand only counted by tag), and tools to list
 //! them by tag, read, write, and delete them, so what the agent learns
 //! outlives the session without being committed.
 //!
-//! In a secretary's pod (see "秘書" in `docs/design.md`), it also offers the
-//! tools that read the other workspaces' sessions and prompt them
-//! ([`secretary`]).
-//!
-//! In a researcher's pod (see "調査係" in `docs/design.md`), it tells the
-//! agent how a run of research goes ([`researcher`]), and the relay adds
-//! the MCP servers `gateway.toml` declares for the agent beside this one
-//! ([`declared_servers`]).
+//! What the agent's [`Role`] adds comes as a [`Kit`]: in a secretary's pod
+//! (see "秘書" in `docs/design.md`), the tools that read the other
+//! workspaces' sessions and prompt them ([`secretary`]); in a researcher's
+//! (see "調査係"), how a run of research goes ([`researcher`]), with the MCP
+//! servers `gateway.toml` declares for the agent beside this one
+//! ([`declared_servers`]). The flow tools are a kit too.
 //!
 //! The protocol is newline-delimited JSON-RPC on stdin/stdout; [`handle`]
 //! answers one message and does no I/O beyond reading the checkout and
@@ -59,9 +57,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_domain::knowledge::NoteSummary;
 use ukai_domain::knowledge::{SOURCES_MAX, TAGS_MAX};
+use ukai_gateway_client::knowledge::{KnowledgeEndpoint, KnowledgeError};
 
 /// The server's name in `mcpServers`; agents prefix its tools with it.
 pub const SERVER_NAME: &str = "ukai";
@@ -89,38 +87,9 @@ pub const SESSION_CHANGES: usize = 8;
 
 /// The environment variable the server reads the relay's token from, which
 /// it shows the gateway to reach the knowledge of this pod's project.
-pub const TOKEN_ENV: &str = "UKAI_RELAY_TOKEN";
+pub const TOKEN_ENV: &str = ukai_domain::relay::RELAY_TOKEN_ENV;
 
-/// What the agent behind the relay is there for, which decides what its
-/// MCP server offers and tells it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Role {
-    /// It works in the checkout: the default.
-    #[default]
-    Worker,
-    /// It keeps track of the other workspaces and hands them work.
-    Secretary,
-    /// It gathers what bears on the project from outside it.
-    Researcher,
-}
-
-impl Role {
-    /// The role the relay's flags name; a secretary's when both are given,
-    /// which `gateway.toml` refuses.
-    pub fn of(secretary: bool, researcher: bool) -> Self {
-        match (secretary, researcher) {
-            (true, _) => Role::Secretary,
-            (false, true) => Role::Researcher,
-            (false, false) => Role::Worker,
-        }
-    }
-
-    /// Whether the agent changes the checkout, and so is told about
-    /// showing servers, reviewing its changes, and running flows.
-    pub fn works_in_checkout(self) -> bool {
-        self == Role::Worker
-    }
-}
+pub use ukai_domain::role::Role;
 
 /// The ACP `mcpServers` entries for the servers `text` declares
 /// (`ukai_domain::mcp_servers`, as the gateway wrote them into the pod),
@@ -187,14 +156,8 @@ pub struct Session {
     review: Option<PathBuf>,
     /// Where `publish_report` publishes; without it the tool is not offered.
     publishing: Option<Publishing>,
-    /// The gateway's answers about the other workspaces; without it the
-    /// secretary's tools are not offered.
-    secretary: Option<Box<dyn secretary::Secretary>>,
-    /// How the tools that run ayaito flows are offered; without it they
-    /// are not.
-    flows: Option<flows::Offer>,
-    /// The agent is a researcher, and is told how a run of research goes.
-    researcher: bool,
+    /// What the role and the features on offer add, asked in this order.
+    kits: Vec<Box<dyn Kit>>,
 }
 
 impl Default for Session {
@@ -211,41 +174,42 @@ impl Session {
             previews: None,
             review: None,
             publishing: None,
-            secretary: None,
-            flows: None,
-            researcher: false,
+            kits: Vec::new(),
         }
+    }
+
+    /// Offer what `kit` adds, after the kits given before it.
+    #[must_use]
+    pub fn with_kit(mut self, kit: impl Kit + 'static) -> Self {
+        self.kits.push(Box::new(kit));
+        self
     }
 
     /// Tell the agent how a researcher works.
     #[must_use]
-    pub fn with_researcher(mut self) -> Self {
-        self.researcher = true;
-        self
+    pub fn with_researcher(self) -> Self {
+        self.with_kit(kit::Researcher)
     }
 
     /// Offer the secretary's tools.
     #[must_use]
-    pub fn with_secretary(mut self, secretary: Box<dyn secretary::Secretary>) -> Self {
-        self.secretary = Some(secretary);
-        self
+    pub fn with_secretary(self, secretary: Box<dyn secretary::Secretary>) -> Self {
+        self.with_kit(kit::Secretary(secretary))
     }
 
     /// Offer the tools that run ayaito flows in the checkout.
     #[must_use]
-    pub fn with_flows(mut self) -> Self {
-        self.flows = Some(flows::Offer::default());
-        self
+    pub fn with_flows(self) -> Self {
+        self.with_kit(flows::Offer::default())
     }
 
     /// Offer them, with the relay waking this server's session when a run
     /// it started ends.
     #[must_use]
-    pub fn with_waking(mut self, waking: flows::Waking) -> Self {
-        self.flows = Some(flows::Offer {
+    pub fn with_waking(self, waking: flows::Waking) -> Self {
+        self.with_kit(flows::Offer {
             waking: Some(waking),
-        });
-        self
+        })
     }
 
     /// Offer `publish_report`.
@@ -297,54 +261,54 @@ pub struct Gateway {
     pub token: String,
 }
 
+/// The files the relay keeps beside the server, which it hands on.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Records<'a> {
+    /// Where `open_preview` records what to show.
+    pub previews: Option<&'a Path>,
+    /// Where the agent's review of its changes is kept.
+    pub review: Option<&'a Path>,
+    /// Where the relay records which session each server serves.
+    pub sessions: Option<&'a Path>,
+}
+
 /// The ACP `mcpServers` entry that starts this server for the checkout at
 /// `root`, with `program` being the relay binary. With `gateway`, it also
 /// serves the knowledge kept there; the token goes in the environment, not
-/// the arguments, so it stays out of `ps`. With `previews`, the agent can
-/// ask for its servers to be shown, recorded in that file; with `review`, it
-/// can review its changes, kept in that file. With `sessions` and a
-/// gateway, it can publish reports for its session, which it finds in that
-/// file. With `flows`, it can run ayaito flows in the checkout. A
-/// secretary's `role` offers its tools, which need the gateway; a
-/// researcher's tells it its procedure.
-#[allow(clippy::too_many_arguments)]
+/// the arguments, so it stays out of `ps`. With `records.sessions` and a
+/// gateway, it can publish reports for its session. An agent whose `role`
+/// works in the checkout can also ask for its servers to be shown
+/// (`records.previews`), review its changes (`records.review`), and run
+/// ayaito flows; another role's kit comes from its name.
 pub fn server_entry(
     program: &Path,
     root: &Path,
     gateway: Option<&Gateway>,
-    previews: Option<&Path>,
-    review: Option<&Path>,
-    sessions: Option<&Path>,
+    records: Records<'_>,
     role: Role,
-    flows: bool,
 ) -> Value {
     let mut args = vec![
         json!(SUBCOMMAND),
         json!("--root"),
         json!(root.to_string_lossy()),
     ];
-    if let Some(previews) = previews {
+    let works = role.works_in_checkout();
+    if let Some(previews) = records.previews.filter(|_| works) {
         args.extend([json!("--previews"), json!(previews.to_string_lossy())]);
     }
-    if let Some(review) = review {
+    if let Some(review) = records.review.filter(|_| works) {
         args.extend([json!("--review"), json!(review.to_string_lossy())]);
     }
-    if let Some(sessions) = sessions {
+    if let Some(sessions) = records.sessions {
         args.extend([json!("--sessions"), json!(sessions.to_string_lossy())]);
     }
-    if flows {
-        args.push(json!("--flows"));
-    }
-    if role == Role::Researcher {
-        args.push(json!("--researcher"));
+    if role != Role::Worker {
+        args.extend([json!("--role"), json!(role.name())]);
     }
     let mut env = Vec::new();
     if let Some(gateway) = gateway {
         args.extend([json!("--gateway"), json!(gateway.url)]);
         env.push(json!({ "name": TOKEN_ENV, "value": gateway.token }));
-        if role == Role::Secretary {
-            args.push(json!("--secretary"));
-        }
     }
     json!({
         "name": SERVER_NAME,
@@ -355,38 +319,15 @@ pub fn server_entry(
 }
 
 /// Serve MCP on stdin/stdout for the checkout at `root` until stdin closes,
-/// with the knowledge at `notes` when there is a gateway to keep it,
-/// previews recorded in `previews` and the review kept in `review` when the
-/// relay reads them, the tools that run flows with `flows`, and a
-/// researcher's procedure with `researcher`.
-#[allow(clippy::too_many_arguments)]
+/// with the knowledge at `notes` when there is a gateway to keep it, and
+/// what `session` offers.
 pub async fn serve(
     root: &Path,
     notes: Option<KnowledgeEndpoint>,
-    previews: Option<PathBuf>,
-    review: Option<PathBuf>,
-    publishing: Option<Publishing>,
-    secretary: Option<Box<dyn secretary::Secretary>>,
-    flows: Option<flows::Offer>,
-    researcher: bool,
+    session: Session,
 ) -> io::Result<()> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut stdout = tokio::io::stdout();
-    let mut session = Session::default();
-    if let Some(previews) = previews {
-        session = session.with_previews(previews);
-    }
-    if let Some(review) = review {
-        session = session.with_review(review);
-    }
-    if let Some(publishing) = publishing {
-        session = session.with_publishing(publishing);
-    }
-    if let Some(secretary) = secretary {
-        session = session.with_secretary(secretary);
-    }
-    session.flows = flows;
-    session.researcher = researcher;
     while let Some(line) = lines.next_line().await? {
         if line.trim().is_empty() {
             continue;
@@ -445,9 +386,7 @@ pub async fn handle<N: Notes>(
                     "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
                     "instructions": instructions(root, known.as_ref(), session.previews.is_some(), session.publishing.is_some())
                         + &session.review.as_ref().map(|_| review_instructions(root)).unwrap_or_default()
-                        + &session.secretary.as_ref().map(|_| secretary::instructions()).unwrap_or_default()
-                        + &session.flows.as_ref().map(flows::instructions).unwrap_or_default()
-                        + &(if session.researcher { researcher::instructions(root, notes.is_some()) } else { String::new() })
+                        + &session.kits.iter().map(|kit| kit.instructions(root, notes.is_some())).collect::<String>()
                 }),
             )
         }
@@ -456,8 +395,7 @@ pub async fn handle<N: Notes>(
             id,
             json!({ "tools": tools(notes.is_some(), session.previews.is_some(), session.review.is_some(), session.publishing.is_some())
                 .into_iter()
-                .chain(session.secretary.iter().flat_map(|_| secretary::tools()))
-                .chain(session.flows.iter().flat_map(flows::tools))
+                .chain(session.kits.iter().flat_map(|kit| kit.tools()))
                 .collect::<Vec<_>>() }),
         ),
         "tools/call" => {
@@ -466,19 +404,15 @@ pub async fn handle<N: Notes>(
                 .pointer("/params/arguments")
                 .cloned()
                 .unwrap_or(Value::Null);
-            let theirs = match (name, &session.secretary) {
-                (Some(tool), Some(secretary)) => {
-                    secretary::call(secretary.as_ref(), tool, &arguments).await
+            let mut theirs = None;
+            if let Some(tool) = name {
+                for kit in &session.kits {
+                    theirs = kit.call(root, tool, &arguments).await;
+                    if theirs.is_some() {
+                        break;
+                    }
                 }
-                _ => None,
-            };
-            let theirs = match (theirs, name) {
-                (None, Some(tool)) => match &session.flows {
-                    Some(offer) => flows::call(root, offer, tool, &arguments).await,
-                    None => None,
-                },
-                (theirs, _) => theirs,
-            };
+            }
             let outcome = match (name, notes, &session.previews, &session.publishing) {
                 _ if theirs.is_some() => theirs.unwrap_or_else(|| Err(String::new())),
                 (Some(LIST_REPORTS), ..) => list_reports(root),
@@ -739,12 +673,14 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 }
 
 pub mod flows;
+pub mod kit;
 mod knowledge;
 mod reports;
 pub mod researcher;
 mod review;
 pub mod secretary;
 
+pub use kit::{Kit, Outcome, system_prompt};
 pub use knowledge::Notes;
 use knowledge::{call_knowledge, knowledge_rules};
 pub use reports::{Publisher, Publishing};

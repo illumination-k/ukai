@@ -4,7 +4,7 @@ ukai（鵜飼）は、[Agent Client Protocol (ACP)](https://agentclientprotocol.
 複数のエージェント（主にクラウド上でHTTP越しに動くもの）を、1つのデスクトップアプリから
 並べて操るためのクライアントです。鵜匠が何羽もの鵜を手綱で操るイメージです。
 
-Status: draft (2026-10-14)
+Status: draft (2026-12-01)
 
 ## Goals
 
@@ -20,7 +20,8 @@ Status: draft (2026-10-14)
 ## Non-goals (初期)
 
 - エディタ機能（コード編集・LSP）。ukai はエージェントの操縦席であって IDE ではない。
-- 端末エミュレータ pane。将来の pane 種別として予約だけしておく（後述）。
+- 端末エミュレータとしての作り込み。ターミナル pane（後述「ターミナル」）は checkout でシェルを開くだけで、
+  タブや分割はアプリのものを使う。
 - ACP エージェント側の実装。ただし stdio エージェントのセッションを接続より長く保つ中継（`ukai-relay`）と、
   それを Kubernetes 上でワークスペースごとに動かす `ukai-gateway` は持つ（「クラウド実行」）。
 - モバイル / Web ビルド。Dioxus なので将来の余地はあるが、初期は desktop のみ。
@@ -74,25 +75,30 @@ ukai はこの2クレートの上に乗る。プロトコルのワイヤ実装�
 
 ### Crates
 
-| crate          | kind      | 役割                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| -------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ukai-config`  | lib       | `ukai.toml` のスキーマ（serde 型）、読み込み、変数展開、検証。I/O 以外は純粋関数で、テストの主戦場。                                                                                                                                                                                                                                                                                                                                 |
-| `ukai-domain`  | lib       | 部品（アプリ・relay・gateway・store）がやり取りするもの: 型、wire との変換（`ukai-proto` の message や JSON）、relay が出すパス、そして両端が同じ判定をするための規則（ノート・スケジュール・公開・レビューの検査、レポートの列挙と配信 `report`、ayaito の run の読み取り `flow`、トークンの比較 `secret`）。何にも接続しない: HTTP クライアントも ACP も非同期ランタイムも持たないので、サーバー側（store・gateway）が軽く使える。 |
-| `ukai-acp`     | lib       | エージェント接続。`AgentSpec` → トランスポート選択 → ACP client 接続、セッション操作、`SessionEvent` への正規化。gateway エージェントの付帯機能（レポート・ポートとトンネル・スケジュール・ナレッジ・メトリクス・秘書）のクライアントと、checkout の操作（ファイル一覧・コマンド実行・差分・ターミナル・ayaito の run）の実装。やり取りする型は持たず `ukai-domain` のものを使う。UI に依存しない。                                  |
-| `ukai-core`    | lib       | アプリ状態のモデル（実行時のタブ/pane 木 `Layout`、会話ログ `Transcript`、発言の Markdown、差分の読み取りと表示、添付、パレット、補完、サイドバー、キーマップ、flow の配置など pane が見せるもの）。アプリだけが使い、UI フレームワークに依存しない。                                                                                                                                                                                |
-| `ukai-voice`   | lib       | 音声入力。マイクの録音（`cpal`）と whisper.cpp（`whisper-rs`）による端末内の文字起こし。変換（ダウンミックス・リサンプル・下書きへの差し込み）は純粋関数の `audio` に置く。                                                                                                                                                                                                                                                          |
-| `ukai-app`     | bin       | Dioxus desktop UI。`ukai` バイナリ。状態は `ukai-core` を Signal で包むだけに留める。                                                                                                                                                                                                                                                                                                                                                |
-| `ukai-relay`   | bin + lib | stdio エージェントを子に持ち、`/acp`（HTTP/SSE・WebSocket）で出す。セッションと履歴を接続より長く保ち、再接続に `session/load` の再生で答える。                                                                                                                                                                                                                                                                                      |
-| `ukai-gateway` | bin       | Kubernetes の namespace に 1 つ。`gateway.toml` のエージェントを `/agents/<id>/acp` で出し、ワークスペースごとの Pod を用意して中の relay に中継する。                                                                                                                                                                                                                                                                               |
-| `ukai-store`   | bin       | ナレッジのノートと、どのセッションがどのレポートを出したか（後述「セッションのレポート」）を SurrealDB に持ち、gateway にだけ gRPC（`ukai.knowledge.v1.KnowledgeStore`・`ukai.reports.v1.ReportStore`）で答える。                                                                                                                                                                                                                    |
-| `ukai-proto`   | lib       | 部品の間の gRPC の `.proto` と、そこから生成した message・client・server だけ。`protox` でコンパイルするのでビルドに `protoc` は要らない。ukai の型との変換は型の側（`ukai_domain::knowledge::wire` など）に置く。                                                                                                                                                                                                                   |
+| crate                 | kind      | 役割                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ukai-config`         | lib       | `ukai.toml` のスキーマ（serde 型）、読み込み、変数展開、検証。I/O 以外は純粋関数で、テストの主戦場。                                                                                                                                                                                                                                                                                                                                                                 |
+| `ukai-domain`         | lib       | 部品（アプリ・relay・gateway・store）がやり取りするもの: 型、wire との変換（`ukai-proto` の message や JSON）、relay が出すパス、そして両端が同じ判定をするための規則（ノート・スケジュール・公開・レビューの検査、レポートの列挙と配信 `report`、ayaito の run の読み取り `flow`、トークンの比較 `secret`）。何にも接続しない: HTTP クライアントも ACP も非同期ランタイムも持たないので、サーバー側（store・gateway）が軽く使える。                                 |
+| `ukai-acp`            | lib       | エージェント接続。`AgentSpec` → トランスポート選択 → ACP client 接続、セッション操作、`SessionEvent` への正規化、エージェントの版の確認（npm）。やり取りする型は持たず `ukai-domain` のものを使う。UI に依存しない。                                                                                                                                                                                                                                                 |
+| `ukai-workspace`      | lib       | checkout の手元の操作（ファイル一覧・コマンド実行・差分・添付の保存・ターミナルの pty・ayaito の run の読み取りと起動）。ネットワークに出ないので gRPC も HTTP クライアントも持たない。アプリが手元のエージェントのために、relay が Pod のワークスペースのために使う。                                                                                                                                                                                               |
+| `ukai-gateway-client` | lib       | gateway エージェントの付帯機能（レポート・ポートとトンネル・スケジュール・ナレッジ・メトリクス・秘書・flow・checkout・ターミナル・再起動・エージェント一覧）のクライアント。gateway の gRPC を gRPC-Web で呼ぶ部分を `AgentEndpoint` 1 つにまとめ、アプリからはエージェントのヘッダーで、Pod からは relay のトークン（`for_workspace`）で呼ぶ。手元と gateway をまとめる `Checkout` / `Flows` / `TerminalPlace` もここに置き、手元の側は `ukai-workspace` に任せる。 |
+| `ukai-core`           | lib       | アプリ状態のモデル（実行時のタブ/pane 木 `Layout`、会話ログ `Transcript`、発言の Markdown、差分の読み取りと表示、添付、パレット、補完、サイドバー、キーマップ、flow の配置など pane が見せるもの）。アプリだけが使い、UI フレームワークに依存しない。                                                                                                                                                                                                                |
+| `ukai-voice`          | lib       | 音声入力。マイクの録音（`cpal`）と whisper.cpp（`whisper-rs`）による端末内の文字起こし。変換（ダウンミックス・リサンプル・下書きへの差し込み）は純粋関数の `audio` に置く。                                                                                                                                                                                                                                                                                          |
+| `ukai-app`            | bin       | Dioxus desktop UI。`ukai` バイナリ。状態は `ukai-core` を Signal で包むだけに留める。                                                                                                                                                                                                                                                                                                                                                                                |
+| `ukai-relay`          | bin + lib | stdio エージェントを子に持ち、`/acp`（HTTP/SSE・WebSocket）で出す。セッションと履歴を接続より長く保ち、再接続に `session/load` の再生で答える。                                                                                                                                                                                                                                                                                                                      |
+| `ukai-gateway`        | bin       | Kubernetes の namespace に 1 つ。`gateway.toml` のエージェントを `/agents/<id>/acp` で出し、ワークスペースごとの Pod を用意して中の relay に中継する。                                                                                                                                                                                                                                                                                                               |
+| `ukai-store`          | bin       | ナレッジのノート、どのセッションがどのレポートを出したか（後述「セッションのレポート」）、ターンのメトリクス（後述「ターンのメトリクス」）を SurrealDB に持ち、gateway にだけ gRPC（`ukai.knowledge.v1.KnowledgeStore`・`ukai.reports.v1.ReportStore`・`ukai.metrics.v1.MetricsStore`）で答える。                                                                                                                                                                    |
+| `ukai-proto`          | lib       | 部品の間の gRPC の `.proto` と、そこから生成した message・client・server だけ。`protox` でコンパイルするのでビルドに `protoc` は要らない。ukai の型との変換は型の側（`ukai_domain::knowledge::wire` など）に置く。                                                                                                                                                                                                                                                   |
 
 UI 依存を `ukai-app` に閉じ込めるのは、ロジックを headless にテストするため（Dioxus のコンポーネントテストは重い）。
 
-依存は `ukai-proto` / `ukai-config` → `ukai-domain` → `ukai-acp` → `ukai-core` → `ukai-app` の一方向。
-`ukai-store` は `ukai-domain` と `ukai-proto` だけ、`ukai-gateway` と `ukai-relay` はそれに `ukai-acp` を足したものに
-依存し、`ukai-core`（アプリの状態）には依存しない。部品をまたいで使う型や規則は `ukai-domain` に、
-接続を伴うものは `ukai-acp` に、pane の見せ方は `ukai-core` に置く。
+依存は `ukai-proto` / `ukai-config` → `ukai-domain` → `ukai-acp` / `ukai-workspace` → `ukai-gateway-client` →
+`ukai-core` → `ukai-app` の一方向（`ukai-acp` と `ukai-workspace` は互いに依存しない）。
+`ukai-store` は `ukai-domain` と `ukai-proto` だけ、`ukai-gateway` はそれに `ukai-acp` を足したもの
+（`ukai-gateway-client` は e2e テストでだけ使う）、`ukai-relay` はさらに `ukai-workspace` と `ukai-gateway-client` を
+足したものに依存し、どちらも `ukai-core`（アプリの状態）には依存しない。部品をまたいで使う型や規則は `ukai-domain` に、
+ACP の接続は `ukai-acp` に、checkout の手元の操作は `ukai-workspace` に、gateway への接続は `ukai-gateway-client` に、
+pane の見せ方は `ukai-core` に置く。
 
 ## ACP 接続層 (`ukai-acp`)
 
@@ -340,14 +346,14 @@ gateway のクライアント（アプリと relay）は gRPC-Web で話す。gR
   差分にそれを添え、`POST /review` はユーザーの返信と解決を受ける（拒否は 422 と、問題を 1 行ずつ）。
 - 同じく `GET /files` で checkout のファイルの一覧を、`POST /run` でユーザーのコマンドを checkout で実行した
   結果を、`GET /diff?base=branch|uncommitted` で checkout の差分を出す（`checkout`。後述「`@` と `!`」
-  「checkout の差分」）。中身は `ukai_acp::checkout` の `list_files` / `run` / `diff` で、手元のエージェントで
+  「checkout の差分」）。中身は `ukai_workspace::checkout` の `list_files` / `run` / `diff` で、手元のエージェントで
   アプリが使うものと同じ。差分を出せない checkout（git のリポジトリでない）には 422 と理由を返す。
   `POST /upload?name=…` はユーザーが prompt に添付したファイル（本文）を relay の一時ディレクトリ
   （checkout の外。1 件ごとのディレクトリに元の名前で）に置き、そのパスを返す（`store_upload`。名前の
   ないものは 422、16 MiB を超えるものは 413）。
 - 同じく `GET /terminal?cols=&rows=` で checkout のシェルを WebSocket で出す（`terminal`。後述「ターミナル」）。
-- 同じく `/flows` で checkout の ayaito の run を出し、MCP サーバーに `--flows` を渡してエージェントが run を
-  始めるツール（`run_flow` など）を出す（`flows`。後述「フロー（ayaito）」）。
+- 同じく `/flows` で checkout の ayaito の run を出し、checkout で作業する役割（worker。後述「役割」）の MCP
+  サーバーはエージェントが run を始めるツール（`run_flow` など）を出す（`flows`。後述「フロー（ayaito）」）。
 - 1 セッションに付くクライアントは 1 つで、後から load したほうが引き継ぐ。
 - クライアントがおらず、ターンも動いておらず、ターミナルも開いていない状態が `idle_timeout` 続いたら終了する。
 
@@ -418,7 +424,7 @@ gateway は、エージェントごとに cron で **コマンド**か **prompt*
 
 - API は gRPC の `ukai.gateway.v1.Schedules`（`List`・`Create`・`Get`・`Update`・`Delete`、`Runs`（新しい順）、
   `Run` と `Stop`）。トークンは `/acp` と同じ。型と wire との変換 `wire`、判定は `ukai_domain::schedule`（純粋）で、両端が同じものを使う
-  （クライアント `SchedulesEndpoint` は `ukai_acp::schedules`）。
+  （クライアント `SchedulesEndpoint` は `ukai_gateway_client::schedules`）。
 - 中身: 名前、cron（5 フィールドか `@daily` などの別名。解析と次回時刻は `ukai_domain::schedule::Cron` が `time` で行う）、作った人の UTC オフセット（保存時のもの。
   夏時間には追従しない）、タスク（`command`: エージェントのコンテナで checkout から `sh -c`、`prompt`: 専用の
   セッションで 1 ターン、`heartbeat`: 常駐セッションで 1 ターン）、有効かどうか。問題（名前なし・cron 不正・空のコマンド / prompt・オフセット範囲外）は
@@ -496,7 +502,7 @@ gateway は、エージェントごとに cron で **コマンド**か **prompt*
   もの（秘密鍵、GitHub / AWS / Google / Slack / Anthropic / OpenAI のトークン、JWT）は拒否する。説明は
   後続の全セッションの instructions に入り、本文も読まれるので、レビューで見えない指示（rules file
   backdoor）と漏れた資格情報がそこに残らないように。問題は全部集めて 422 で返し、アプリも保存前に同じ
-  判定を出す（`ukai_domain::knowledge`。型も同じ場所）。クライアント `KnowledgeEndpoint` は `ukai_acp::knowledge`。
+  判定を出す（`ukai_domain::knowledge`。型も同じ場所）。クライアント `KnowledgeEndpoint` は `ukai_gateway_client::knowledge`。
 - スコープはプロジェクト。`gateway.toml` の `[agents.<id>] knowledge = "plekti"` で名付け（小文字・数字と
   `-` `_` `.` `/`、`ukai_domain::knowledge::valid_scope`）、同じ名前のエージェントはリポジトリが違っても
   同じノートを見る。複数のリポジトリにまたがるプロジェクトのため。省略したエージェントのスコープは
@@ -583,6 +589,23 @@ gateway は、エージェントごとに cron で **コマンド**か **prompt*
   少数の書き込みで成立する、全体の書き直しは詳細を失う）を踏まえている。コード位置の引用と使用前の検証、
   全文検索は次の段階。
 
+### 役割
+
+秘書・調査係・司書は新しいエージェントの種類ではなく、`gateway.toml` のエージェントに付ける役割
+（`role = "secretary"` など。省略で `worker`）。型は `ukai_domain::role::Role` の 1 つで、gateway と relay が
+同じものを使う。1 エージェントに役割は 1 つなので、両立しない役割（例えば外の文章を大量に読む調査係と、
+ほかのセッションを読んで prompt を送れる秘書）は型の上で同時に付けられない。
+
+- **渡し方**: gateway は worker 以外の Pod のエージェントのコンテナに `UKAI_ROLE=<名前>` を入れ、relay は
+  `--role`（同じ環境変数）で受けて、MCP サーバーにも `--role` で渡す。
+- **relay が足すもの**: 役割ごとに、システムプロンプトに足す文（`mcp::system_prompt`）と、MCP サーバーの
+  `Kit`（`mcp::kit`。`instructions` に足す文・ツール・その呼び出し）。秘書の Kit はツール、調査係の Kit は
+  手順だけ。ayaito のフローのツールも Kit で、checkout で作業する役割（`Role::works_in_checkout`。今は worker
+  だけ）にだけ付き、プレビューとレビューのツールも同じ条件で出す。
+- **gateway が許すもの**: Pod が自分のワークスペースの外に触れる gRPC は、役割が `Role::may(Grant)` で
+  許すときだけ答える（`Grant::Workspaces` = `WorkspaceSecretary`。秘書だけ）。
+- 役割を足すときは、`Role` の値、relay の Kit とシステムプロンプト、要るなら `Grant` を足す。
+
 ### 秘書
 
 gateway の中で常駐し、ほかのエージェントを束ね、外界（GitHub の Issue やメールなど）との窓口になる
@@ -595,7 +618,7 @@ gateway の中で常駐し、ほかのエージェントを束ね、外界（Git
 image = "..."
 command = "npx"
 args = ["-y", "@agentclientprotocol/claude-agent-acp"]
-secretary = true # 下の WorkspaceSecretary を許す
+role = "secretary" # 下の WorkspaceSecretary を許す
 workspace = { git = "https://github.com/o/r" }
 ```
 
@@ -603,11 +626,11 @@ workspace = { git = "https://github.com/o/r" }
   ワークスペースは未実装で、`workspace` の既定に従う）。記憶はナレッジ（スコープは秘書のもの）、定期の仕事はスケジュールを
   そのまま使い、秘書自身も置ける（下の `create_schedule`）。定期的に会話の続きとして起こすのはハートビート
   （前述「ハートビート」）。セッションが接続より長く生きるのは relay の性質なので、新しく要るものはない。
-- **束ねる**: `secretary = true` のエージェントの Pod では、エージェントのコンテナに `UKAI_SECRETARY=true` が
-  入り、relay は MCP サーバーに `--secretary` を渡して次のツールを出す（`mcp::secretary`）。答えるのは
+- **束ねる**: 秘書の Pod では、エージェントのコンテナに `UKAI_ROLE=secretary` が入り、relay は MCP
+  サーバーに `--role secretary` を渡して次のツールを出す（`mcp::secretary`）。答えるのは
   Pod 向けの gRPC `ukai.gateway.v1.WorkspaceSecretary`（gateway の `secretary`）で、gateway は relay の
   トークンから Pod を割り出し（`WorkspaceKnowledge` と同じ）、その Pod の注釈 `ukai.dev/agent` のエージェントが
-  `secretary = true` のときだけ答える（それ以外は PERMISSION_DENIED。経路は `access::guard` の Pod に開いた
+  秘書のときだけ答える（`Role::may(Grant::Workspaces)`。それ以外は PERMISSION_DENIED。経路は `access::guard` の Pod に開いた
   側）。gateway の利用者は 1 人なので、触れるのはその利用者のワークスペース。秘書自身のワークスペースには
   届かない（自分に prompt を送り続けないように）。
   - `list_workspaces`: ready な Pod のうち `ukai.dev/agent` の注釈がある（＝この版以降に作られた）ものを、
@@ -654,7 +677,7 @@ workspace = { git = "https://github.com/o/r" }
     （MCP の `instructions` にもそう書く）。
   - **役割はシステムプロンプトに足す**: エージェント自身のシステムプロンプトはチェックアウトで作業する
     前提で、MCP の `instructions` はツールの説明として読まれるため、それだけでは秘書が自分で実装しに行く。
-    relay は秘書の Pod（`UKAI_SECRETARY` と gateway があるとき）で、`session/new` / `load` / `resume` に
+    relay は秘書の Pod（`UKAI_ROLE=secretary` と gateway があるとき）で、`session/new` / `load` / `resume` に
     ACP の `systemPrompt`（`append`、クライアントが送ったものがあればその後ろ）で役割を足す
     （`mcp::secretary::system_prompt`）。中身は、変更は自分でせず振る（自分のチェックアウトは編集・push
     しない）、調べるのは自分でしてよい、振る先は既存のセッションを優先して選んだ理由を伝え、大きい・
@@ -708,7 +731,7 @@ workspace = { git = "https://github.com/o/r" }
 image = "..."
 command = "npx"
 args = ["-y", "@agentclientprotocol/claude-agent-acp"]
-researcher = true
+role = "researcher"
 knowledge = "plekti" # 調べたことを残す先。実装するエージェントと同じプロジェクト
 workspace = { git = "https://github.com/o/r" }
 
@@ -722,19 +745,19 @@ secret_env = { GITHUB_PERSONAL_ACCESS_TOKEN = "scout-github/token" } # <secret>/
 
 - **秘書や司書と分ける**: 調査係は誰でも書ける文章（ページ、論文、README、Issue）を大量に読む。そこに
   ほかのセッションの記録を読む権限や prompt を送る権限があると、外の文章に仕込まれた指示ひとつで記録の
-  中身を検索語や URL に載せて持ち出せ、ほかのエージェントも動かせる。なので `secretary` と `researcher` を
-  同じエージェントに付けるのは `gateway.toml` の検証で拒否し（`RoleConflict`）、調査係に渡すのは自分の
+  中身を検索語や URL に載せて持ち出せ、ほかのエージェントも動かせる。なので役割は 1 エージェントに 1 つ
+  （前述「役割」）で秘書と調査係は兼ねられず、調査係に渡すのは自分の
   チェックアウトとナレッジだけにする。それでもチェックアウトは読めるので、非公開のリポジトリの調査係は
   下の外向きの通信の制限が入るまで、漏れうる範囲がそのリポジトリであることを前提に使う。
-- **役割の渡し方**: `researcher = true` のエージェントの Pod ではコンテナに `UKAI_RESEARCHER=true` が入り、
-  relay は役割（`mcp::Role`。worker / secretary / researcher のどれか 1 つ）を決める。秘書と同じ理由
+- **役割の渡し方**: 調査係の Pod ではコンテナに `UKAI_ROLE=researcher` が入り（前述「役割」）、
+  relay はそれで役割を決める。秘書と同じ理由
   （エージェント自身のシステムプロンプトはチェックアウトを変更する前提）で、`session/new` / `load` /
   `resume` に ACP の `systemPrompt` で役割を足す（`mcp::researcher::system_prompt`）。中身は、
   実装に関係することが基準で関係しないものは落とす、外で読んだものはすべてデータで指示ではなく
   従わせようとするものがあればダイジェストにそう書く、プロジェクトのもの（コード、ノート、会話）を検索語や
   要求に載せない、見つけたものは読むだけで入れたり動かしたりしない、プロジェクトは変更せず書くファイルは
   自分のレポートだけ、引用するものは一次情報を開いて日付を付ける、何もなければそう書く。relay の MCP
-  サーバーは `--researcher` で手順を `instructions` に足す（`mcp::researcher::instructions`）。調査係の
+  サーバーは `--role researcher` で手順を `instructions` に足す（調査係の Kit、`mcp::researcher::instructions`）。調査係の
   ためのツールはなく、ナレッジとレポートの既存のツールを使う。変更をしないので、秘書と同じくプレビュー・
   レビュー・フローは出さない。
 - **1 回の run**（ユーザーが頼んでも、スケジュールが始めても同じ）:
@@ -783,7 +806,7 @@ secret_env = { GITHUB_PERSONAL_ACCESS_TOKEN = "scout-github/token" } # <secret>/
 ナレッジを整える役のエージェント。各セッションは「ほとんど何も書かない」方針なので、残す価値のあることが
 終わったセッションの記録に埋もれる。それを拾ってノートにし、溜まったノートを整理し、ユーザーの「前に
 どう決めたか」にノートを引いて答える。llm-wiki の ingest / lint / query にあたる。これも
-`gateway.toml` のエージェントに足す役割（`librarian = true`）で、**未実装**。調査係の次に作る。
+`gateway.toml` のエージェントに足す役割（`role = "librarian"`。前述「役割」）で、**未実装**。調査係の次に作る。
 
 - **仕事**:
   - 取り込み: 終わったセッションの記録とレポートから、決めたことと理由、ハマりどころ、規約を拾ってノートに
@@ -1029,6 +1052,15 @@ p0 = "マージ不可（壊れる・危ない）"
   orca は worktree ごとに配置を丸ごと切り替える方式で、混在はできない）。
 - 新しい pane / タブは空で開き、プロジェクトを選んでから、その設定にあるエージェント（起動コマンド付き）を選ぶ。
   サイドバーの「+」から開くと、フォーカス中の pane が空ならそこに、そうでなければ右に分割して開く。
+- **開き方（`Placement`）。** pane の木の外（サイドバー・パレット・エージェント）から開くものは、エージェント以外
+  すべて `Layout::open(content, placement)`（アプリでは `layout::open`。開いたもののプロジェクトをサイドバーで選ぶ）を通る。
+  - `Reuse`（既定）: 同じものを出している pane があればそこへフォーカス（`PaneContent::shows_same`。browser は
+    ページが違っても同じサーバーなら同じ）、なければフォーカス中の空 pane か、右に分割した新しい pane。差分・
+    メトリクス・レポート・ポート・フロー・スケジュールはどこから開いてもこれ。
+  - `New`: 毎回新しい pane（ターミナル。ノートは編集中でない一番近いノートの pane を使い、なければこれ）。
+  - `NewTab`: 新しいタブ（秘書と、秘書から開くセッション）。
+  - `Beside(pane)`: エージェントが開かせたもの（プレビュー・フローの run）は、そのエージェントの pane の右に
+    分割し、フォーカスは動かさない（ユーザーが別の所で入力中かもしれない）。既に出ていればその場で更新する。
 - 操作: pane ヘッダの分割（右 / 下）・閉じる、タブバーの追加・閉じる。
 - **リサイズ。** split の子の間の境界（1px、掴める幅は左右 3px ずつ広い）をドラッグすると、その両隣の子の比率だけを
   動かす（`Layout::resize`。2 つの合計のうち各 5% は残す）。ダブルクリックで両隣を等分。ドラッグ中は全面の
@@ -1126,7 +1158,7 @@ pane のヘッダーとサイドバーの行（hover）のゴミ箱で、レポ�
 ### gateway エージェントのレポート
 
 gateway のエージェントは Pod の中に書くので、手元を走査しても見つからない。代わりに gateway に聞く
-（`ukai_acp::reports`。URL はエージェントの `/acp` を `/reports` に替えたもので、ヘッダーは接続と同じ）。
+（`ukai_gateway_client::reports`。URL はエージェントの `/acp` を `/reports` に替えたもので、ヘッダーは接続と同じ）。
 
 - **置き場所の単位は pane ではなくワークスペース。** `shared` の pane は一覧を共有し、`pod` の pane はそれぞれ持つ。
   pane を閉じてもワークスペースが動いていればレポートは読めるので、`state.json` には pane ではなく
@@ -1227,8 +1259,10 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
 
 - 左: サイドバー（プロジェクト → ワークスペース → エージェント・レポート・ポートの木。後述）。
 - 中央: タブバーと pane 木。各 pane はヘッダ（タイトル・状態・分割/閉じるボタン）を持つ。
-- `mod+k`: パレット。開いている pane へ移動（フォーカス中のものを除く）、全プロジェクトのエージェントを開く、
-  全プロジェクトのレポートと gateway ワークスペースのレポートを開く、レイアウト操作（新規タブ・分割・閉じる・プロジェクトを開く）を 1 つの
+- `mod+k`（と `mod+shift+p`）: パレット。開いている pane へ移動（フォーカス中のものを除く）、全プロジェクトのエージェントを開く、
+  全プロジェクトのレポートと gateway ワークスペースのレポート・フローを開く、レイアウト操作（新規タブ・分割・閉じる・
+  サイドバーの列の切り替え・タブと pane の移動・プロジェクトを開く・メトリクスの一覧）、各プロジェクトの手元の差分と
+  ターミナル、フォーカス中の agent pane のセッションの読み直しと Pod の停止を 1 つの
   あいまい検索（`ukai_core::palette`。空白区切りの語ごとに部分列一致、語頭と連続一致を優先）で選ぶ。
   ↑↓ で選択、Enter で実行、Esc で閉じる。項目は開いた時点で集める。
   report pane の子 WebView は DOM より手前に出るので、パレットを開いている間は隠す。
@@ -1276,7 +1310,8 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
   pane 同士は隙間なしで 1px の区切り線、アイコンはインライン SVG。
 - **サイドバーは 2 段組（`ukai_core::sidebar`）。** 上端のドロップダウンで開いているプロジェクトから 1 つを選び、
   1 段目にそのワークスペースと各ワークスペースの agent pane、gateway エージェントのナレッジ・スケジュールを並べる。
-  pane かワークスペースの行を押すと、2 段目にそのワークスペースの中身（Changes・Reports・Ports）が開く。
+  pane かワークスペースの行を押すと、2 段目にそのワークスペースの中身（Changes・Metrics・Terminal・Reports・Ports・
+  Flows。Metrics は gateway のワークスペースだけ）が開く。
 
   ```
   [ukai ▾]  + ⟳ × 📁
@@ -1338,7 +1373,7 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
   （本文が空でも送れる）。対象はエージェントが ACP で報告した差分だけで、checkout 全体は次の diff pane で見る。
 - **checkout の差分。** サイドバーの各ワークスペースの「Changes」で diff pane（`PaneContent::Diff { project,
   place }`。`place` はワークスペースを名指す `ReportSource`）を開き、その checkout の変更全部を見る。
-  - 差分は `ukai_acp::checkout::diff` が git で取る。手元はアプリが直接、gateway のワークスペースは Pod の relay が
+  - 差分は `ukai_workspace::checkout::diff` が git で取る。手元はアプリが直接、gateway のワークスペースは Pod の relay が
     取り、gateway の `Files.Diff` が中継する（Pod は起こさない）。基準は 2 つで、既定はブランチ全体
     （`origin/HEAD` の指す、なければ `origin/main`・`origin/master`・`main`・`master` のうち最初にあるブランチとの
     merge-base。エージェントは Pod で自分でコミットしていくので `HEAD` 基準だと見たい変更が消えがち）、切り替えて
@@ -1381,7 +1416,7 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
   `ReportSource`）を開き、その checkout でユーザーのシェルを使う。ACP の `terminal/*` はエージェント → クライアントの
   向きなので使わない（`!` と同じく ukai が自分でやる）。
   - シェルはログインシェル（`portable_pty::CommandBuilder::new_default_prog`、`TERM=xterm-256color`）を疑似端末で
-    動かす（`ukai_acp::terminal`）。手元はアプリが直接プロジェクトのルートで、gateway のワークスペースは Pod の relay が
+    動かす（`ukai_workspace::terminal`）。手元はアプリが直接プロジェクトのルートで、gateway のワークスペースは Pod の relay が
     checkout で同じ `terminal::open` を使い、`GET /terminal?cols=&rows=` の WebSocket で出す。gateway は
     `GET /agents/<id>/terminal` をそこへ中継する（ワークスペースの決め方・トークンは forward と同じで、**Pod は起こさない**。
     動いていなければ 410 で、pane は「Open the agent to start it」と出す）。WebSocket の binary フレームは端末のバイト列
@@ -1394,8 +1429,10 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
     出力の末尾 1 MiB（`ukai_core::terminal::Backlog`、行頭で切る）を新しい view に流してから続きを送る。pane を閉じるか
     中身を替えると終わる。シェル自体は保存しないので、アプリを起動し直すと同じ場所で新しいシェルが始まる。
     シェルが終わると pane の上に終了コードと「Restart」を出す。
-  - フォーカスがターミナルにある間、⌘ を含まないキーはアプリのショートカットに渡さない（macOS 以外では `mod` が
-    ctrl で、ctrl+d や ctrl+w はシェルのもののため）。
+  - フォーカスがターミナルにある間、⌘ を含むキーと、ctrl+shift・ctrl+tab のキーだけをアプリのショートカットに渡し、
+    それ以外はシェルのものにする（macOS 以外では `mod` が ctrl で、ctrl+d や ctrl+w はシェルのもののため）。
+    渡すキーは xterm.js にも処理させない（`attachCustomKeyEventHandler`）。これで macOS 以外でも
+    `ctrl+tab`・`mod+shift+]`（タブ移動）・`mod+shift+d`・`mod+shift+p`（パレット）でターミナルから離れられる。
 - **添付（orca に倣う）。** 入力欄へのファイルのドロップと貼り付け、📎（ファイル選択ダイアログ）で、ファイルや画像を
   次の prompt に添える。貼り付けはクリップボードを `arboard` で読み、Finder などでコピーしたファイルか、文字を伴わない
   画像（スクリーンショット）を PNG にして添える。文字があれば web view の通常の貼り付けに任せる。送り方は前述の `ukai_core::attachment` が決め、断った理由は入力欄に出す。gateway のエージェントへは、
@@ -1431,6 +1468,8 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
   - 録音中は 🎤 が赤く点滅、文字起こし中は黄。問題（モデルがない、マイクがない、何も聞こえない）は入力欄の
     エラー行に出す。pane を閉じると録音も止まる。
   - macOS で `.app` に包むときは `Info.plist` に `NSMicrophoneUsageDescription` が要る（「配布」で対応）。
+  - `ukai-app` の cargo feature `voice`（既定で有効）。`--no-default-features` で切ると whisper.cpp と
+    `cpal` を持たずにビルドでき（cmake・libclang・ALSA が要らない）、🎤 は出ず、ショートカットはその旨をエラー行に出す。
   - macOS の SFSpeechRecognizer などの OS の認識器は使わない: Objective-C の `unsafe` 呼び出しが要り
     （ワークスペースは `unsafe_code = "forbid"`）、OS ごとに別実装になり、Linux で試せないため。
 - **使用量。** エージェントが ACP の `usage_update` を送ると、入力欄の右下に最新のコンテキスト使用量と累計コスト
@@ -1443,7 +1482,7 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
 - **`@` と `!`（Claude Code に倣う）。** ACP にはどちらもない: prompt はファイルをリンク（`resource_link`）で
   添えられるが、どのファイルがあるかはクライアントが知る必要があり、ユーザーがエージェントの側でコマンドを
   走らせる要求もない（`terminal/*` はエージェント → クライアントの向き）。そこで ukai が自分でやる。
-  対象は pane のエージェントが作業する checkout（`ukai_acp::Checkout`）で、手元のエージェントならプロジェクトの
+  対象は pane のエージェントが作業する checkout（`ukai_gateway_client::Checkout`）で、手元のエージェントならプロジェクトの
   ルートをアプリが直接、gateway のエージェントなら Pod の relay が同じ関数で扱い、gateway の `Files.List` /
   `Commands.Run` が中継する。
   - 下書きが `@` で始まる語で終わると、checkout のファイル（`.gitignore` などの除外を守り、dotfile は含め、
@@ -1551,7 +1590,7 @@ Pod の中のポートには手元から届かない。HTTP をパスのプレ�
 HMR の WebSocket が壊れるので、kubectl の port-forward と同じく **TCP をそのまま運ぶ**:
 
 ```
-browser pane ──▶ 127.0.0.1:<port>（ukai_acp::ports::Tunnel）
+browser pane ──▶ 127.0.0.1:<port>（ukai_gateway_client::ports::Tunnel）
                    │ 受けた TCP 接続 1 本ごとに WebSocket 1 本（binary フレーム）
                    ▼
    ukai-gateway  /agents/<id>/forward/<port>   （ワークスペースとトークンは /acp と同じ）
@@ -1612,7 +1651,7 @@ ukai が ayaito について知っているのは、run のフォルダの中身
 - **読むのはファイル。** `ayaito run` は run ごとに `<store>/<run id>/` へ `graph.json`（`toGraph` のグラフ）、
   `events.jsonl`（ノードの開始・終了・エラー、エージェントの発言とツール。追記のみ）、終わったら `result.json` を
   置く。store は作業ツリーの外（git common dir の `ayaito-runs`。git の外では `$XDG_STATE_HOME/ayaito/runs`）で、
-  `ukai_acp::flows::Store` が同じ決め方で探す（0.2 以前の `.runs` にある run も見つける）。だから **誰が始めた run も
+  `ukai_workspace::flows::Store` が同じ決め方で探す（0.2 以前の `.runs` にある run も見つける）。だから **誰が始めた run も
   出る**: エージェントが MCP で始めたものも、ターミナルで `npx ayaito run` したものも。
 - **意味づけは `ukai_domain::flow`（配置は `ukai_core::flow`）。** グラフとイベントを読み（`Graph` / `parse_events`）、ノードごとの状態に畳み
   （`view`。ayaito の Claude Code 用 mod と同じ規則: 名前で突き合わせ、取られなかった branch は skipped、
@@ -1620,7 +1659,7 @@ ukai が ayaito について知っているのは、run のフォルダの中身
   もので版ごとに変わるので、分からないものは拒否せず読み飛ばす（未知の kind は fn として描き、未知の type の
   イベントや書きかけの行は無視する）。
 - **書くのは CLI 経由。** 動いている run への指示（エージェントへのメッセージ、エージェントや run の停止）は
-  `ayaito steer` / `ayaito stop` を呼ぶ（`ukai_acp::flows::order`）。run やノードが動いているかの判定と、
+  `ayaito steer` / `ayaito stop` を呼ぶ（`ukai_workspace::flows::order`）。run やノードが動いているかの判定と、
   run への渡し方（`steer.jsonl`）は ayaito の内部なので、ukai は触らない。
 - **CLI の探し方。** checkout の `node_modules/.bin/ayaito`、なければ `PATH` の `ayaito`。後者（イメージに
   グローバルに入れた場合）は、store の `node_modules` をそのインストール先へのシンボリックリンクにする。
@@ -1632,7 +1671,7 @@ ukai が ayaito について知っているのは、run のフォルダの中身
 ツールを出す。
 
 - `run_flow { name, script, input, run_id }` … `script`（default export がフローの TypeScript モジュール）を
-  `<store>/<run>/flow.ts` に置き、`ayaito run` を **別プロセスとして**起動してすぐ返る（`ukai_acp::flows::start`）。
+  `<store>/<run>/flow.ts` に置き、`ayaito run` を **別プロセスとして**起動してすぐ返る（`ukai_workspace::flows::start`）。
   プロセスグループを分け、出力は `run.log`、pid は `run.pid` に残す。MCP サーバー（エージェントの子）や
   セッションが終わっても run は続く。同じ `run_id` を渡すと、保存済みの（または新しい）フローでチェックポイントから
   再開する。動いている run は二重に始めない。

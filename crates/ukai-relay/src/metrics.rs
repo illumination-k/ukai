@@ -4,13 +4,16 @@
 //! itself, so its times hold no client's network, and turns with no client
 //! attached are measured too.
 
+mod recorder;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Instant, SystemTime};
 
+pub use recorder::Recorder;
 use ukai_acp::SessionEvent;
-use ukai_acp::metrics::{MetricsEndpoint, Recorder};
 use ukai_domain::metrics::TurnRecord;
+use ukai_gateway_client::metrics::MetricsEndpoint;
 
 /// A [`Recorder`] per session, fed the hub's [`crate::hub::Output::Metered`].
 pub struct Meter {

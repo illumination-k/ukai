@@ -11,6 +11,7 @@ use dioxus::prelude::*;
 use std::collections::HashMap;
 use ukai_acp::{PaneWorkspace, WorkspaceScope};
 use ukai_config::AgentSpec;
+use ukai_core::Placement;
 use ukai_core::{
     Boundary, Direction, Frame, Layout, PaneContent, PaneId, Placed, ProjectId, Projects, Recent,
     ReportSource,
@@ -174,7 +175,9 @@ pub fn open_agent_in(
 }
 
 /// Where something launched from outside the pane tree opens: the focused
-/// pane when it is empty, otherwise a new pane split to its right.
+/// pane when it is empty, otherwise a new pane split to its right. For an
+/// agent, which [`open_agent`] then connects; anything else goes through
+/// [`open`].
 pub fn launch_target(app: AppSignals) -> Option<PaneId> {
     let mut layout = app.layout;
     let focused = layout.peek().focused();
@@ -185,21 +188,32 @@ pub fn launch_target(app: AppSignals) -> Option<PaneId> {
     }
 }
 
-/// Show `content`: focus the pane already showing it, else open one where
-/// [`launch_target`] puts it.
-pub fn show_content(app: AppSignals, content: PaneContent) {
+/// Show `content` where `placement` puts it ([`Layout::open`]) and, unless
+/// it opens beside an agent on its own, select its project in the sidebar.
+/// Every pane but an agent's opens through here, so the same kind of thing
+/// lands the same way wherever it is opened from.
+pub fn open(app: AppSignals, content: PaneContent, placement: Placement) -> Option<PaneId> {
     let mut layout = app.layout;
-    let shown = layout
-        .peek()
-        .contents()
-        .find_map(|(pane, open)| (*open == content).then_some(pane));
-    if let Some(pane) = shown {
-        layout.write().focus(pane);
-    } else if let Some(pane) = launch_target(app) {
-        let mut layout = layout.write();
-        layout.set_content(pane, content);
-        layout.focus(pane);
+    let project = content.project().cloned();
+    let pane = layout.write().open(content, placement);
+    if let (Some(project), Some(_), false) =
+        (project, pane, matches!(placement, Placement::Beside(_)))
+    {
+        let mut projects = app.projects;
+        projects.write().select(&project);
     }
+    pane
+}
+
+/// The first agent pane `wanted` picks, for opening what that agent asked
+/// for beside it; the focused pane when there is none.
+pub fn beside_agent(layout: &Layout, wanted: impl Fn(&PaneContent) -> bool) -> PaneId {
+    layout
+        .contents()
+        .find_map(|(pane, content)| {
+            (matches!(content, PaneContent::Agent { .. }) && wanted(content)).then_some(pane)
+        })
+        .unwrap_or_else(|| layout.focused())
 }
 
 /// Open `agent` of `project` where [`launch_target`] puts it, a gateway
@@ -215,30 +229,35 @@ pub fn launch_agent(
     }
 }
 
-/// Show the report at `path` in `pane`: a file of `project` on this machine,
-/// or one of a gateway agent's workspace, depending on `source`.
-pub fn open_report(
-    app: AppSignals,
-    pane: PaneId,
-    project: &ProjectId,
-    path: PathBuf,
-    source: ReportSource,
-) {
-    let AppSignals {
-        mut layout,
-        mut projects,
-        ..
-    } = app;
-    layout.write().set_content(
-        pane,
+/// Show the report at `path`: a file of `project` on this machine, or one
+/// of a gateway agent's workspace, depending on `source`; in the pane
+/// already showing it, else where [`Placement::Reuse`] puts it.
+pub fn open_report(app: AppSignals, project: &ProjectId, path: PathBuf, source: ReportSource) {
+    open(
+        app,
         PaneContent::Report {
             project: project.clone(),
             path,
             source,
         },
+        Placement::Reuse,
     );
-    layout.write().focus(pane);
-    projects.write().select(project);
+}
+
+/// Show `content` in `pane` and focus it, selecting its project: for a
+/// pane chosen already, like the empty one whose picker was used.
+pub fn open_in(app: AppSignals, pane: PaneId, content: PaneContent) {
+    let mut layout = app.layout;
+    let project = content.project().cloned();
+    {
+        let mut layout = layout.write();
+        layout.set_content(pane, content);
+        layout.focus(pane);
+    }
+    if let Some(project) = project {
+        let mut projects = app.projects;
+        projects.write().select(&project);
+    }
 }
 
 /// Close `pane` and end its session.

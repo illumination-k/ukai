@@ -1,5 +1,8 @@
 //! The command palette (`palette`, `mod+k` by default): one fuzzy search over open panes, the
-//! agents every project can launch, their reports, and the layout commands.
+//! agents every project can launch, their reports and flows, what each
+//! project's checkout shows (its changes, a terminal), and the commands. A
+//! command that has a shortcut runs what the shortcut runs
+//! (`shortcuts::perform`), and shows its keys.
 //!
 //! Report panes are native views above the DOM, so they hide while the
 //! palette is open (see `report_pane`).
@@ -8,11 +11,11 @@ use std::path::PathBuf;
 
 use dioxus::prelude::*;
 use ukai_core::sidebar::Column;
-use ukai_core::{Direction, PaneContent, PaneId, ProjectId, ReportSource, keymap, palette};
+use ukai_core::{PaneContent, PaneId, ProjectId, ReportSource, keymap, palette};
 use ukai_domain::report;
 
 use crate::icons::{Icon, Svg};
-use crate::layout::{close_pane, launch_agent, launch_target, open_report, pane_label};
+use crate::layout::{launch_agent, open_report, pane_label};
 use crate::projects::{AppSignals, Paths, is_gateway_agent, pick_and_add_project, project_context};
 use crate::remote_reports::Listing;
 use crate::shortcuts::{Shortcuts, use_ime};
@@ -27,14 +30,35 @@ enum Action {
     Launch(ProjectId, String),
     Report(ProjectId, PathBuf, ReportSource),
     Flow(ProjectId, ReportSource, String),
-    NewTab,
-    Split(Direction),
-    ClosePane,
+    Changes(ProjectId),
+    Terminal(ProjectId),
+    Overview,
+    /// What the shortcut for it does.
+    Key(keymap::Action),
     StopWorkspace,
     RefreshSession,
     OpenProject,
-    ToggleColumn(Column),
 }
+
+/// The commands that have a shortcut, as the palette names them.
+const KEYED: [(&str, keymap::Action); 10] = [
+    ("New tab", keymap::Action::NewTab),
+    ("Split right", keymap::Action::SplitRight),
+    ("Split down", keymap::Action::SplitDown),
+    ("Close pane", keymap::Action::ClosePane),
+    ("Next tab", keymap::Action::NextTab),
+    ("Previous tab", keymap::Action::PrevTab),
+    ("Next pane", keymap::Action::NextPane),
+    ("Previous pane", keymap::Action::PrevPane),
+    (
+        "Toggle workspaces column",
+        keymap::Action::ToggleColumn(Column::Tree),
+    ),
+    (
+        "Toggle workspace detail column",
+        keymap::Action::ToggleColumn(Column::Detail),
+    ),
+];
 
 #[derive(Debug, Clone, PartialEq)]
 struct Item {
@@ -133,33 +157,29 @@ fn items(app: AppSignals, shortcuts: &Shortcuts) -> Vec<Item> {
             .unwrap_or_default(),
         action,
     };
+    for project in projects.iter() {
+        items.extend([
+            Item {
+                kind: "Open changes",
+                label: project.name(),
+                detail: "this machine".to_owned(),
+                action: Action::Changes(project.id.clone()),
+            },
+            Item {
+                kind: "Open terminal",
+                label: project.name(),
+                detail: "this machine".to_owned(),
+                action: Action::Terminal(project.id.clone()),
+            },
+        ]);
+    }
+    items.extend(
+        KEYED
+            .into_iter()
+            .map(|(label, key)| command(label, Action::Key(key), Some(key))),
+    );
     items.extend([
-        command("New tab", Action::NewTab, Some(keymap::Action::NewTab)),
-        command(
-            "Split right",
-            Action::Split(Direction::Horizontal),
-            Some(keymap::Action::SplitRight),
-        ),
-        command(
-            "Split down",
-            Action::Split(Direction::Vertical),
-            Some(keymap::Action::SplitDown),
-        ),
-        command(
-            "Close pane",
-            Action::ClosePane,
-            Some(keymap::Action::ClosePane),
-        ),
-        command(
-            "Toggle workspaces column",
-            Action::ToggleColumn(Column::Tree),
-            Some(keymap::Action::ToggleColumn(Column::Tree)),
-        ),
-        command(
-            "Toggle workspace detail column",
-            Action::ToggleColumn(Column::Detail),
-            Some(keymap::Action::ToggleColumn(Column::Detail)),
-        ),
+        command("Open metrics overview", Action::Overview, None),
         command("Open project…", Action::OpenProject, None),
     ]);
     if crate::agent_pane::can_refresh(app, layout.focused()) {
@@ -187,26 +207,19 @@ fn perform(app: AppSignals, paths: &Paths, action: Action) {
     match action {
         Action::Focus(pane) => layout.write().focus(pane),
         Action::Launch(project, agent) => launch_agent(app, &project, &agent, None),
-        Action::Report(project, path, source) => {
-            if let Some(pane) = launch_target(app) {
-                open_report(app, pane, &project, path, source);
-            }
-        }
+        Action::Report(project, path, source) => open_report(app, &project, path, source),
         Action::Flow(project, place, run) => crate::flows::open_flow(app, &project, &place, &run),
-        Action::NewTab => {
-            layout.write().new_tab();
+        Action::Changes(project) => {
+            crate::diff_pane::open_diff(app, &project, &ReportSource::Project);
         }
-        Action::Split(direction) => {
-            layout.write().split(focused, direction);
+        Action::Terminal(project) => {
+            crate::terminal_pane::open_terminal(app, &project, &ReportSource::Project);
         }
-        Action::ClosePane => close_pane(app, focused),
+        Action::Overview => crate::metrics_pane::open_overview(app),
+        Action::Key(key) => crate::shortcuts::perform(app, key),
         Action::StopWorkspace => crate::agent_pane::stop_workspace(app, focused),
         Action::RefreshSession => crate::agent_pane::refresh(app, focused),
         Action::OpenProject => pick_and_add_project(paths.clone(), app),
-        Action::ToggleColumn(column) => {
-            let mut hidden = app.sidebar_hidden;
-            hidden.write().toggle(column);
-        }
     }
 }
 

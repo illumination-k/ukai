@@ -100,9 +100,11 @@ pub async fn run(options: Options) -> std::io::Result<()> {
     // Where what the turns and the flows' runs took goes, for the gateway
     // to keep; see `crate::metrics`.
     let metrics = match (&options.gateway, &options.token) {
-        (Some(url), Some(token)) => ukai_acp::metrics::MetricsEndpoint::for_workspace(url, token)
-            .inspect_err(|error| tracing::warn!(%error, "cannot reach the gateway for metrics"))
-            .ok(),
+        (Some(url), Some(token)) => {
+            ukai_gateway_client::metrics::MetricsEndpoint::for_workspace(url, token)
+                .inspect_err(|error| tracing::warn!(%error, "cannot reach the gateway for metrics"))
+                .ok()
+        }
         _ => None,
     };
     // The runs of flows that sessions started and wait for: the relay tells
@@ -165,15 +167,8 @@ pub async fn run(options: Options) -> std::io::Result<()> {
         cwd.map(|dir| dir.to_string_lossy().into_owned()),
         mcp_servers,
     );
-    match options.role {
-        // Only a secretary with the gateway to reach has the tools its role needs.
-        crate::mcp::Role::Secretary if gateway.is_some() => {
-            hub.append_system_prompt(crate::mcp::secretary::system_prompt());
-        }
-        crate::mcp::Role::Researcher => {
-            hub.append_system_prompt(crate::mcp::researcher::system_prompt());
-        }
-        _ => {}
+    if let Some(prompt) = crate::mcp::system_prompt(options.role, gateway.is_some()) {
+        hub.append_system_prompt(prompt);
     }
     outlet.dispatch(init);
     let mut idle_since = Some(Instant::now());
@@ -307,22 +302,18 @@ fn mcp_servers(
     gateway: Option<&crate::mcp::Gateway>,
     records: &Records,
 ) -> Vec<Value> {
-    let works = options.role.works_in_checkout();
     let mut servers = match (cwd, std::env::current_exe()) {
         (Some(root), Ok(program)) => {
             vec![crate::mcp::server_entry(
                 &program,
                 root,
                 gateway,
-                // A secretary hands work off and a researcher reads rather
-                // than doing it, so neither is told about showing servers
-                // or reviewing changes.
-                works.then_some(records.previews.as_path()),
-                works.then_some(records.review.as_path()),
-                Some(&records.sessions),
+                crate::mcp::Records {
+                    previews: Some(&records.previews),
+                    review: Some(&records.review),
+                    sessions: Some(&records.sessions),
+                },
                 options.role,
-                // Nor about running workflows of agents.
-                works,
             )]
         }
         (_, Err(error)) => {

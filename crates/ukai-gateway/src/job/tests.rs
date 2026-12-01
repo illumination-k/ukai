@@ -442,12 +442,18 @@ fn the_pod_says_which_agent_and_pane_it_is() {
 }
 
 #[rstest]
-#[case::researcher("researcher = true", true)]
-#[case::not("", false)]
-fn only_a_researcher_is_told_it_is_one(#[case] extra: &str, #[case] told: bool) {
+#[case::secretary("role = \"secretary\"", Some("secretary"))]
+#[case::researcher("role = \"researcher\"", Some("researcher"))]
+#[case::worker("role = \"worker\"", None)]
+#[case::default("", None)]
+fn the_agent_is_told_its_role(#[case] extra: &str, #[case] told: Option<&str>) {
     let job = json(&plan(extra));
     let agent = container(&job, "/spec/template/spec/containers", "agent");
-    assert_eq!(env_names(agent).contains(&RESEARCHER_ENV), told);
+    let role = agent["env"]
+        .as_array()
+        .and_then(|env| env.iter().find(|e| e["name"] == ROLE_ENV))
+        .and_then(|e| e["value"].as_str());
+    assert_eq!(role, told);
 }
 
 #[test]
@@ -496,13 +502,4 @@ fn an_agent_without_mcp_servers_is_given_none() {
     let job = json(&plan(""));
     let agent = container(&job, "/spec/template/spec/containers", "agent");
     assert!(!env_names(agent).contains(&ukai_domain::mcp_servers::SERVERS_ENV));
-}
-
-#[rstest]
-#[case::secretary("secretary = true", true)]
-#[case::not("", false)]
-fn only_a_secretary_is_told_it_is_one(#[case] extra: &str, #[case] told: bool) {
-    let job = json(&plan(extra));
-    let agent = container(&job, "/spec/template/spec/containers", "agent");
-    assert_eq!(env_names(agent).contains(&SECRETARY_ENV), told);
 }

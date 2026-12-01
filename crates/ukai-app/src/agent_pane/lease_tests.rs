@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use dioxus::core::NoOpMutations;
 use dioxus::prelude::*;
-use ukai_acp::Checkout;
 use ukai_core::state::AppState;
 use ukai_core::{Entry, PaneContent, PaneId, Status};
+use ukai_gateway_client::Checkout;
 
 use super::composer::run_shell;
 use super::{AgentSession, connect};

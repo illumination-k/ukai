@@ -1,11 +1,11 @@
 //! The metrics panes: what each turn took, as the relay in a gateway
 //! agent's pod measured it and the gateway's store keeps it
-//! ([`ukai_acp::metrics`]) — how long turns take and where that time goes,
-//! the tokens they take, and which tool calls cost the most. The store sums
-//! up every turn of the period chosen ([`TurnsSummary`]); the pane only
-//! shows it. [`MetricsPane`] shows one workspace's turns, [`MetricsOverview`]
-//! those of every workspace of each gateway the open projects declare, by
-//! agent and by model. Reading never starts a pod.
+//! ([`ukai_gateway_client::metrics`]) — how long turns take and where that
+//! time goes, the tokens they take, and which tool calls cost the most. The
+//! store sums up every turn of the period chosen ([`TurnsSummary`]); the
+//! pane only shows it. [`MetricsPane`] shows one workspace's turns,
+//! [`MetricsOverview`] those of every workspace of each gateway the open
+//! projects declare, by agent and by model. Reading never starts a pod.
 //!
 //! Under the turns come the runs of ayaito flows in the same workspaces
 //! ([`FlowsView`]): a turn holds nothing of the run it started, so what each
@@ -14,17 +14,18 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dioxus::prelude::*;
-use ukai_acp::metrics::MetricsReader;
+use ukai_core::Placement;
 use ukai_core::metrics::{age_label, count_label, duration_label, percent};
 use ukai_core::{PaneContent, ProjectId, ReportSource};
 use ukai_domain::flow::money;
 use ukai_domain::metrics::{
     FlowRunRecord, FlowsSummary, Group, Summary, TokenTotals, TurnRecord, TurnsSummary,
 };
+use ukai_gateway_client::metrics::MetricsReader;
 
 use crate::follow::poll;
 use crate::icons::{Icon, Svg};
-use crate::layout::show_content;
+use crate::layout::open;
 use crate::projects::{AppSignals, at_place};
 
 /// How often an open metrics pane reads the turns again.
@@ -67,17 +68,16 @@ impl Period {
 }
 
 /// Show the turns of `place` in `project`: focus the pane already showing
-/// them, else open one where [`launch_target`] puts it.
+/// them, else open one.
 pub fn open_metrics(app: AppSignals, project: &ProjectId, place: &ReportSource) {
-    show_content(
+    open(
         app,
         PaneContent::Metrics {
             project: project.clone(),
             place: place.clone(),
         },
+        Placement::Reuse,
     );
-    let mut projects = app.projects;
-    projects.write().select(project);
 }
 
 /// Whether a metrics pane shows the turns of `place` in `project`.
@@ -103,9 +103,9 @@ fn reader_at(
 }
 
 /// Show the turns of every gateway the open projects declare: focus the
-/// pane already showing them, else open one where [`launch_target`] puts it.
+/// pane already showing them, else open one.
 pub fn open_overview(app: AppSignals) {
-    show_content(app, PaneContent::MetricsOverview);
+    open(app, PaneContent::MetricsOverview, Placement::Reuse);
 }
 
 /// Whether a pane shows the turns of every gateway.

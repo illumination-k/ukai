@@ -396,7 +396,7 @@ mod tests {
 
         async fn switch(root: &Path, target: Target) -> Switched {
             let command = switch_command(&target).unwrap_or_else(|| panic!("unsafe: {target:?}"));
-            let output = ukai_acp::checkout::run(root, &command)
+            let output = ukai_workspace::checkout::run(root, &command)
                 .await
                 .unwrap_or_else(|e| panic!("{e}"));
             parse_switch(&output)
@@ -404,7 +404,7 @@ mod tests {
 
         async fn current(root: &Path) -> Option<String> {
             parse_current(
-                &ukai_acp::checkout::run(root, CURRENT)
+                &ukai_workspace::checkout::run(root, CURRENT)
                     .await
                     .unwrap_or_else(|e| panic!("{e}")),
             )

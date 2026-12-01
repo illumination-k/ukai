@@ -30,6 +30,8 @@ use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use sha2::{Digest, Sha256};
+use ukai_domain::relay::{GATEWAY_URL_ENV, RELAY_PORT, RELAY_TOKEN_ENV};
+use ukai_domain::role::{ROLE_ENV, Role};
 
 pub(crate) const WORKSPACE_SCRIPT: &str = include_str!("../scripts/workspace.sh");
 
@@ -42,16 +44,6 @@ pub const WORKSPACE_CONTAINER: &str = "workspace";
 /// The checkout the agent works in: the session's `cwd`.
 pub const REPO_DIR: &str = "/workspace/repo";
 
-/// Where the relay serves ACP in the pod: `ws://<pod ip>:RELAY_PORT/acp`.
-pub const RELAY_PORT: i32 = 7070;
-/// Where it serves the reports of the checkout, read-only, on the same port
-/// (`ukai_acp::reports`). The gateway proxies it per workspace.
-pub const REPORTS_PATH: &str = "/reports";
-/// The agent container's environment variable holding the relay's token.
-pub const RELAY_TOKEN_ENV: &str = "UKAI_RELAY_TOKEN";
-/// The agent container's environment variable holding where the gateway is
-/// reached from inside the cluster.
-pub const GATEWAY_URL_ENV: &str = "UKAI_GATEWAY_URL";
 /// Annotation on the Job and its pod naming the repository.
 pub const GIT_ANNOTATION: &str = "ukai.dev/git";
 /// Annotation on the Job and its pod naming the knowledge scope, which the
@@ -62,12 +54,6 @@ pub const KNOWLEDGE_ANNOTATION: &str = "ukai.dev/knowledge";
 /// workspace a running pod is.
 pub const AGENT_ANNOTATION: &str = "ukai.dev/agent";
 pub const PANE_ANNOTATION: &str = "ukai.dev/pane";
-/// The agent container's environment variable saying its agent is a
-/// secretary, for the relay to offer the secretary's tools.
-pub const SECRETARY_ENV: &str = "UKAI_SECRETARY";
-/// The agent container's environment variable saying its agent is a
-/// researcher, for the relay to tell it its role.
-pub const RESEARCHER_ENV: &str = "UKAI_RESEARCHER";
 /// The relay binary's path in the image named by [`job`]'s `relay_image`.
 const RELAY_IN_IMAGE: &str = "/usr/local/bin/ukai-relay";
 const RELAY_DIR: &str = "/ukai/bin";
@@ -233,11 +219,8 @@ pub fn job(plan: &Plan, runtime: &Runtime, relay_token: &str) -> Job {
             .as_deref()
             .map(|url| env(GATEWAY_URL_ENV, url)),
     );
-    if agent.secretary {
-        agent_env.push(env(SECRETARY_ENV, "true"));
-    }
-    if agent.researcher {
-        agent_env.push(env(RESEARCHER_ENV, "true"));
+    if agent.role != Role::Worker {
+        agent_env.push(env(ROLE_ENV, agent.role.name()));
     }
     agent_env.extend(mcp_servers_env(agent));
     agent_env.extend(agent.env.iter().map(|(name, value)| env(name, value)));
@@ -401,13 +384,13 @@ pub fn job(plan: &Plan, runtime: &Runtime, relay_token: &str) -> Job {
         env: Some(agent_env),
         ports: Some(vec![ContainerPort {
             name: Some("acp".to_owned()),
-            container_port: RELAY_PORT,
+            container_port: i32::from(RELAY_PORT),
             ..ContainerPort::default()
         }]),
         readiness_probe: Some(Probe {
             http_get: Some(HTTPGetAction {
                 path: Some("/health".to_owned()),
-                port: IntOrString::Int(RELAY_PORT),
+                port: IntOrString::Int(i32::from(RELAY_PORT)),
                 ..HTTPGetAction::default()
             }),
             period_seconds: Some(2),

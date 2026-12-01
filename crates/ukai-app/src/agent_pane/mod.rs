@@ -34,11 +34,12 @@ use std::rc::Rc;
 
 use dioxus::core::{Runtime, spawn_forever};
 use dioxus::prelude::*;
-use ukai_acp::{Attachment, Checkout, SessionHandle};
+use ukai_acp::{Attachment, SessionHandle};
 use ukai_core::composer::{self as suggest, Files};
 use ukai_core::mention::Mention;
 use ukai_core::review::ReviewComment;
 use ukai_core::{Connection, PaneId, Queued, Status, Transcript};
+use ukai_gateway_client::Checkout;
 
 pub use self::history::HistoryMenu;
 pub use self::session::{can_refresh, connect, refresh, refreshable, stop_workspace};

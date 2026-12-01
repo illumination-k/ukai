@@ -2,9 +2,9 @@
 //! recent runs.
 
 use dioxus::prelude::*;
-use ukai_acp::schedules::{SchedulesEndpoint, SchedulesError};
 use ukai_core::{PaneContent, PaneId, ProjectId};
 use ukai_domain::schedule::{self, Outcome, Run, ScheduleInfo, ScheduleSpec, Task, Trigger};
+use ukai_gateway_client::schedules::{SchedulesEndpoint, SchedulesError};
 
 use super::{
     PANE_EVERY, explain, local_now, local_offset, open_run_session, refresh, resolve, when,

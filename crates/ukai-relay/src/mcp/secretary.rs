@@ -7,10 +7,10 @@ use std::future::Future;
 use std::pin::Pin;
 
 use serde_json::{Value, json};
-use ukai_acp::secretary::{SecretaryEndpoint, SecretaryError};
 use ukai_domain::heartbeat::OK as HEARTBEAT_OK;
 use ukai_domain::schedule::{Outcome, ScheduleInfo, ScheduleSpec, Task};
 use ukai_domain::secretary::{SUMMARY_CHARS, TRANSCRIPT_DEFAULT, clip, unmarked};
+use ukai_gateway_client::secretary::{SecretaryEndpoint, SecretaryError};
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::gateway::v1::schedule_change::Outcome as Change;
 

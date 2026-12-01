@@ -9,15 +9,15 @@
 
 use std::time::Duration;
 
+use ukai_acp::ResolveError;
 use ukai_config::{AgentSpec, Source};
 use ukai_domain::schedule::{Run, ScheduleInfo, ScheduleSpec, wire};
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::gateway::v1::schedule_change::Outcome as Change;
 use ukai_proto::gateway::v1::schedules_client::SchedulesClient;
 
-use crate::ResolveError;
-use crate::gateway::GatewayAgent;
-use crate::grpc::{self, Channel};
+use crate::gateway::AgentEndpoint;
+use crate::grpc::{self, Channel, Failure};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -38,18 +38,18 @@ pub enum SchedulesError {
     Malformed(String),
 }
 
-impl From<tonic::Status> for SchedulesError {
-    fn from(status: tonic::Status) -> Self {
-        match grpc::Failure::from(status) {
-            grpc::Failure::Unreachable(why) => Self::Unreachable(why),
-            grpc::Failure::NotFound => Self::NotFound,
-            grpc::Failure::Denied(why) => Self::Denied(why),
-            grpc::Failure::TooMany => Self::Failed("too many requests".to_owned()),
-            grpc::Failure::NotRunning => Self::Failed("the workspace is not running".to_owned()),
-            grpc::Failure::Failed(why) => Self::Failed(why),
+impl From<Failure> for SchedulesError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Unreachable(why) => Self::Unreachable(why),
+            Failure::NotFound => Self::NotFound,
+            Failure::Denied(why) => Self::Denied(why),
+            other => Self::Failed(other.into_message()),
         }
     }
 }
+
+grpc::from_status!(SchedulesError);
 
 impl From<wire::Malformed> for SchedulesError {
     fn from(error: wire::Malformed) -> Self {
@@ -58,17 +58,9 @@ impl From<wire::Malformed> for SchedulesError {
 }
 
 /// One gateway agent's schedules, with the agent's headers.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchedulesEndpoint {
-    channel: Channel,
-    root: String,
-    agent: String,
-}
-
-impl PartialEq for SchedulesEndpoint {
-    fn eq(&self, other: &Self) -> bool {
-        self.root == other.root && self.agent == other.agent
-    }
+    agent: AgentEndpoint,
 }
 
 impl SchedulesEndpoint {
@@ -78,31 +70,26 @@ impl SchedulesEndpoint {
         spec: &AgentSpec,
         lookup: impl Fn(Source, &str) -> Option<String> + Copy,
     ) -> Result<Option<Self>, ResolveError> {
-        let Some(agent) = GatewayAgent::resolve(spec, lookup)? else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            channel: agent.channel(TIMEOUT)?,
-            root: agent.root,
-            agent: agent.id,
-        }))
+        Ok(AgentEndpoint::resolve(spec, lookup, TIMEOUT)?.map(|agent| Self { agent }))
     }
 
     fn client(&self) -> SchedulesClient<Channel> {
-        SchedulesClient::new(self.channel.clone())
+        SchedulesClient::new(self.agent.channel())
+    }
+
+    fn id(&self) -> String {
+        self.agent.agent().to_owned()
     }
 
     fn one(&self, id: &str) -> gw::ScheduleRequest {
         gw::ScheduleRequest {
-            agent: self.agent.clone(),
+            agent: self.id(),
             id: id.to_owned(),
         }
     }
 
     pub async fn list(&self) -> Result<Vec<ScheduleInfo>, SchedulesError> {
-        let request = gw::AgentRequest {
-            agent: self.agent.clone(),
-        };
+        let request = gw::AgentRequest { agent: self.id() };
         let response = self.client().list(request).await?.into_inner();
         Ok(response
             .schedules
@@ -113,7 +100,7 @@ impl SchedulesEndpoint {
 
     pub async fn create(&self, spec: &ScheduleSpec) -> Result<ScheduleInfo, SchedulesError> {
         let request = gw::CreateScheduleRequest {
-            agent: self.agent.clone(),
+            agent: self.id(),
             spec: Some(spec.clone().into()),
         };
         saved(self.client().create(request).await?.into_inner())
@@ -130,7 +117,7 @@ impl SchedulesEndpoint {
         spec: &ScheduleSpec,
     ) -> Result<ScheduleInfo, SchedulesError> {
         let request = gw::UpdateScheduleRequest {
-            agent: self.agent.clone(),
+            agent: self.id(),
             id: id.to_owned(),
             spec: Some(spec.clone().into()),
         };
@@ -194,7 +181,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"))
             .unwrap_or_else(|| panic!("a gateway agent has schedules"));
         assert_eq!(
-            (endpoint.root.as_str(), endpoint.agent.as_str()),
+            (endpoint.agent.root(), endpoint.agent.agent()),
             ("https://gw.example.com", "claude")
         );
     }

@@ -10,13 +10,14 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_config::AgentSpec;
+use ukai_core::Placement;
 use ukai_core::{PaneContent, ProjectId};
 use ukai_domain::knowledge::{self, Editor, Listing, NoteSummary};
+use ukai_gateway_client::knowledge::{KnowledgeEndpoint, KnowledgeError};
 
 use crate::follow::Workspace;
-use crate::layout::launch_target;
+use crate::layout::{open, open_in};
 use crate::projects::AppSignals;
 
 mod pane;
@@ -49,7 +50,7 @@ fn refresh(app: AppSignals) {
 
 /// Show a note (or a new one, with `note` `None`): focus the pane that
 /// already shows it, else replace the note in the nearest pane showing one,
-/// else open it where [`launch_target`] puts it. A pane with a draft, a new
+/// else open one. A pane with a draft, a new
 /// note or an edit not saved yet, is left alone, so the draft is not lost.
 pub fn open_note(app: AppSignals, project: &ProjectId, agent: &str, note: Option<String>) {
     let mut layout = app.layout;
@@ -68,17 +69,16 @@ pub fn open_note(app: AppSignals, project: &ProjectId, agent: &str, note: Option
         matches!(content, PaneContent::Note { note: Some(_), .. }) && !editing.contains(&pane)
     });
     drop(editing);
-    if let Some(pane) = reused.or_else(|| launch_target(app)) {
-        let mut layout = layout.write();
-        layout.set_content(
-            pane,
-            PaneContent::Note {
-                project: project.clone(),
-                agent: agent.to_owned(),
-                note,
-            },
-        );
-        layout.focus(pane);
+    let content = PaneContent::Note {
+        project: project.clone(),
+        agent: agent.to_owned(),
+        note,
+    };
+    match reused {
+        Some(pane) => open_in(app, pane, content),
+        None => {
+            open(app, content, Placement::New);
+        }
     }
 }
 

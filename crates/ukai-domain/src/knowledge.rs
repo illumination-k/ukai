@@ -10,7 +10,7 @@
 //! file backdoor") and credentials.
 //!
 //! How the types go over the wire is [`wire`]'s; reaching a gateway's
-//! knowledge is `ukai_acp::knowledge`'s.
+//! knowledge is `ukai_gateway_client::knowledge`'s.
 
 use std::sync::LazyLock;
 

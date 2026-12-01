@@ -7,10 +7,10 @@ use std::pin::Pin;
 use rstest::rstest;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use ukai_acp::reports::PublishError;
 use ukai_domain::annotation;
 use ukai_domain::knowledge::{Approved, ApprovedSummary, Editor, Note, NoteWrite, Provenance};
 use ukai_domain::review::{Author, Priority};
+use ukai_gateway_client::reports::PublishError;
 
 use super::*;
 
@@ -224,11 +224,8 @@ fn server_entry_runs_the_relay_for_the_checkout() {
             Path::new("/relay/ukai-relay"),
             Path::new("/workspace"),
             None,
-            None,
-            None,
-            None,
+            Records::default(),
             Role::Worker,
-            false
         ),
         json!({
             "name": "ukai",
@@ -250,11 +247,8 @@ fn server_entry_hands_the_gateway_on_with_the_token_in_the_environment() {
             Path::new("/relay/ukai-relay"),
             Path::new("/workspace"),
             Some(&gateway),
-            None,
-            None,
-            None,
+            Records::default(),
             Role::Worker,
-            false
         ),
         json!({
             "name": "ukai",
@@ -953,72 +947,45 @@ fn a_write_of_the_wrong_kind_is_refused(#[case] extra: Value, #[case] expected: 
     assert!(notes.notes.borrow().is_empty());
 }
 
-#[test]
-fn server_entry_makes_a_secretary_only_with_a_gateway() {
-    let gateway = Gateway {
-        url: "http://ukai-gateway".into(),
-        token: "s3cret".into(),
-    };
-    let program = Path::new("/relay/ukai-relay");
-    let root = Path::new("/workspace");
-    let has_flag = |entry: Value| {
-        entry["args"]
-            .as_array()
-            .is_some_and(|args| args.contains(&json!("--secretary")))
-    };
-    assert!(has_flag(server_entry(
-        program,
-        root,
-        Some(&gateway),
-        None,
-        None,
-        None,
-        Role::Secretary,
-        false
-    )));
-    assert!(!has_flag(server_entry(
-        program,
-        root,
-        None,
-        None,
-        None,
-        None,
-        Role::Secretary,
-        false
-    )));
-}
-
-#[test]
-fn server_entry_tells_a_researcher_with_or_without_a_gateway() {
+#[rstest]
+#[case::worker(Role::Worker, None)]
+#[case::secretary(Role::Secretary, Some("secretary"))]
+#[case::researcher(Role::Researcher, Some("researcher"))]
+fn server_entry_names_the_role(#[case] role: Role, #[case] named: Option<&str>) {
     let entry = server_entry(
         Path::new("/relay/ukai-relay"),
         Path::new("/workspace"),
         None,
-        None,
-        None,
-        None,
-        Role::Researcher,
-        false,
+        Records::default(),
+        role,
     );
-    assert_eq!(
-        entry["args"],
-        json!(["mcp", "--root", "/workspace", "--researcher"])
-    );
+    let mut expected = vec![json!("mcp"), json!("--root"), json!("/workspace")];
+    if let Some(name) = named {
+        expected.extend([json!("--role"), json!(name)]);
+    }
+    assert_eq!(entry["args"], Value::Array(expected));
 }
 
 #[rstest]
-#[case::neither(false, false, Role::Worker)]
-#[case::secretary(true, false, Role::Secretary)]
-#[case::researcher(false, true, Role::Researcher)]
-#[case::both(true, true, Role::Secretary)]
-fn a_relays_flags_name_one_role(
-    #[case] secretary: bool,
-    #[case] researcher: bool,
-    #[case] expected: Role,
-) {
-    let role = Role::of(secretary, researcher);
-    assert_eq!(role, expected);
-    assert_eq!(role.works_in_checkout(), expected == Role::Worker);
+#[case::secretary(Role::Secretary, Some("secretary"))]
+#[case::researcher(Role::Researcher, Some("researcher"))]
+#[case::worker(Role::Worker, None)]
+fn a_role_is_told_what_it_is(#[case] role: Role, #[case] named: Option<&str>) {
+    let prompt = system_prompt(role, true);
+    match named {
+        Some(name) => assert!(
+            prompt
+                .as_deref()
+                .is_some_and(|p| p.starts_with("# Your role: the ") && p.contains(name)),
+            "{prompt:?}"
+        ),
+        None => assert_eq!(prompt, None),
+    }
+}
+
+#[test]
+fn a_secretary_without_a_gateway_is_not_told_it_is_one() {
+    assert_eq!(system_prompt(Role::Secretary, false), None);
 }
 
 /// The instructions a researcher's server gives for `config`, with or
@@ -1113,15 +1080,17 @@ fn declared_servers_become_entries_with_their_secrets() {
 
 #[test]
 fn server_entry_hands_on_the_previews_and_review_files() {
+    let records = Records {
+        previews: Some(Path::new("/tmp/r/previews.jsonl")),
+        review: Some(Path::new("/tmp/r/review.json")),
+        sessions: None,
+    };
     let entry = server_entry(
         Path::new("/relay/ukai-relay"),
         Path::new("/workspace"),
         None,
-        Some(Path::new("/tmp/r/previews.jsonl")),
-        Some(Path::new("/tmp/r/review.json")),
-        None,
+        records,
         Role::Worker,
-        true,
     );
     assert_eq!(
         entry["args"],
@@ -1132,9 +1101,20 @@ fn server_entry_hands_on_the_previews_and_review_files() {
             "--previews",
             "/tmp/r/previews.jsonl",
             "--review",
-            "/tmp/r/review.json",
-            "--flows"
+            "/tmp/r/review.json"
         ])
+    );
+    // A role that does not work in the checkout is told of neither.
+    let entry = server_entry(
+        Path::new("/relay/ukai-relay"),
+        Path::new("/workspace"),
+        None,
+        records,
+        Role::Secretary,
+    );
+    assert_eq!(
+        entry["args"],
+        json!(["mcp", "--root", "/workspace", "--role", "secretary"])
     );
 }
 

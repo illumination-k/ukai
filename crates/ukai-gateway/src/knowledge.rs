@@ -10,21 +10,18 @@
 //! token the two share. What the service answers goes back as it is.
 
 use std::sync::Arc;
-use std::time::Duration;
 
-use axum::http::HeaderMap;
 use tonic::metadata::{Ascii, MetadataValue};
-use tonic::transport::{Channel, Endpoint};
-use tonic::{Code, Request, Response, Status};
+use tonic::transport::Channel;
+use tonic::{Request, Response, Status};
 use ukai_domain::knowledge::Editor;
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::knowledge::v1 as pb;
 use ukai_proto::knowledge::v1::knowledge_store_client::KnowledgeStoreClient;
 
 use crate::Gateway;
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const TIMEOUT: Duration = Duration::from_secs(20);
+use crate::access::pod_asking;
+use crate::store_client::{answer, connect, request};
 
 /// Whose knowledge a request is about, and who is asking.
 #[derive(Debug, Clone)]
@@ -51,47 +48,6 @@ pub struct KnowledgeClient {
     client: KnowledgeStoreClient<Channel>,
     /// `Bearer <token>`, marked sensitive so it is never logged.
     token: MetadataValue<Ascii>,
-}
-
-/// The channel to `ukai-store` at `url` (`http://ukai-store:50051`),
-/// connecting on first use so the gateway starts without it, and the
-/// `authorization` it is asked with.
-pub fn connect(url: &str, token: &str) -> Result<(Channel, MetadataValue<Ascii>), String> {
-    let channel = Endpoint::from_shared(url.to_owned())
-        .map_err(|error| format!("{url}: {error}"))?
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(TIMEOUT)
-        .connect_lazy();
-    let mut token: MetadataValue<Ascii> = format!("Bearer {token}")
-        .parse()
-        .map_err(|_| "the store token is not a valid header value".to_owned())?;
-    token.set_sensitive(true);
-    Ok((channel, token))
-}
-
-/// `message` with the gateway's `token` for the store.
-pub fn request<T>(token: &MetadataValue<Ascii>, message: T) -> Request<T> {
-    let mut request = Request::new(message);
-    request
-        .metadata_mut()
-        .insert("authorization", token.clone());
-    request
-}
-
-/// What the store said to the gateway, as the gateway's caller should hear
-/// it: the store refusing the gateway's own token is the gateway's failure,
-/// not the caller's.
-pub fn answer<T>(result: Result<Response<T>, Status>) -> Result<T, Status> {
-    match result {
-        Ok(response) => Ok(response.into_inner()),
-        Err(status) if status.code() == Code::Unauthenticated => {
-            tracing::warn!("ukai-store does not take the gateway's UKAI_STORE_TOKEN");
-            Err(Status::internal(
-                "the gateway cannot authenticate to its store",
-            ))
-        }
-        Err(status) => Err(status),
-    }
 }
 
 impl KnowledgeClient {
@@ -199,15 +155,6 @@ fn store(gateway: &Gateway) -> Result<&KnowledgeClient, Status> {
             "this gateway keeps no knowledge: set UKAI_STORE_URL and UKAI_STORE_TOKEN",
         )
     })
-}
-
-/// The bearer token of a request.
-pub fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .filter(|token| !token.is_empty())
 }
 
 /// `ukai.gateway.v1.Knowledge`: a person, through one of the gateway's
@@ -342,24 +289,6 @@ impl PodKnowledge {
     }
 }
 
-/// The agent pod whose relay token `request` carries, as its Job says.
-pub async fn pod_asking<T>(
-    gateway: &Gateway,
-    request: &Request<T>,
-) -> Result<crate::cluster::PodIdentity, Status> {
-    let headers = request.metadata().clone().into_headers();
-    let token = bearer(&headers)
-        .ok_or_else(|| Status::unauthenticated("a pod asks with its relay's token"))?;
-    match gateway.cluster.pod_of(token).await {
-        Ok(Some(pod)) => Ok(pod),
-        Ok(None) => Err(Status::unauthenticated("no agent pod has this token")),
-        Err(error) => {
-            tracing::warn!(%error, "cannot look up the pod asking");
-            Err(Status::unavailable("cannot look up the pod asking"))
-        }
-    }
-}
-
 #[tonic::async_trait]
 impl gw::workspace_knowledge_server::WorkspaceKnowledge for PodKnowledge {
     async fn list(
@@ -428,6 +357,10 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use axum::http::HeaderMap;
+    use tonic::Code;
+
+    use crate::access::bearer;
 
     #[rstest]
     #[case::bearer(Some("Bearer t0k"), Some("t0k"))]

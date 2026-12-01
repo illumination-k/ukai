@@ -2,7 +2,7 @@
 //! shows one on its graph.
 //!
 //! An agent starts a flow — a workflow of agents and code — in its checkout,
-//! and ayaito saves the run there as it goes (`ukai_acp::flows`).
+//! and ayaito saves the run there as it goes (`ukai_gateway_client::flows`).
 //! [`FollowFlows`] lists the runs of every workspace the app follows, this
 //! machine's checkouts among them, for the sidebar; a run that starts where
 //! an agent pane works opens beside that pane. A [`FlowPane`] reads its run
@@ -17,20 +17,21 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use ukai_acp::Flows;
-use ukai_acp::flows::FlowError;
 use ukai_config::AgentSpec;
+use ukai_core::Placement;
 use ukai_core::flow::{Drawing, draw};
 use ukai_core::sidebar::{Fold, Node, pane_place};
-use ukai_core::{Direction, PaneContent, PaneId, ProjectId, ReportSource};
+use ukai_core::{PaneContent, PaneId, ProjectId, ReportSource};
 use ukai_domain::flow::{FlowListing, MAX_CHUNK, Order, RunChunk, RunState, RunSummary};
 use ukai_domain::flow::{
     Graph, NodeKind, NodeView, RunEvent, RunView, new_runs, parse_events, run_mark, view,
 };
+use ukai_gateway_client::Flows;
+use ukai_gateway_client::flows::FlowError;
 
 use crate::follow::{Endpoints, Workspace, followed};
 use crate::icons::{Icon, Svg};
-use crate::layout::launch_target;
+use crate::layout::{beside_agent, open};
 use crate::projects::{AppSignals, at_place};
 use crate::sidebar::Head;
 use crate::text_field::use_text_field;
@@ -249,44 +250,16 @@ fn content(place: &Place, run: &str) -> PaneContent {
 /// pane is on it already. The user's focus stays where it was; they may be
 /// typing elsewhere.
 fn show_run(app: AppSignals, place: &Place, run: &str) {
-    let mut layout = app.layout;
-    if flow_pane(&layout.peek(), place, run).is_some() {
-        return;
-    }
-    let (focused, anchor) = {
-        let current = layout.peek();
-        let anchor = current
-            .contents()
-            .find_map(|(pane, content)| {
-                (matches!(content, PaneContent::Agent { .. })
-                    && pane_place(content).as_ref() == Some(place))
-                .then_some(pane)
-            })
-            .unwrap_or_else(|| current.focused());
-        (current.focused(), anchor)
-    };
-    let mut current = layout.write();
-    if let Some(pane) = current.split(anchor, Direction::Horizontal) {
-        current.set_content(pane, content(place, run));
-        current.focus(focused);
-    }
+    let anchor = beside_agent(&app.layout.peek(), |content| {
+        pane_place(content).as_ref() == Some(place)
+    });
+    open(app, content(place, run), Placement::Beside(anchor));
 }
 
-/// Open `run` of `place`: focus the pane already on it, else open it where
-/// [`launch_target`] puts it.
+/// Open `run` of `place`: focus the pane already on it, else open one.
 pub fn open_flow(app: AppSignals, project: &ProjectId, place: &ReportSource, run: &str) {
-    let mut layout = app.layout;
     let place = (project.clone(), place.clone());
-    let shown = flow_pane(&layout.peek(), &place, run);
-    if let Some(pane) = shown {
-        layout.write().focus(pane);
-    } else if let Some(pane) = launch_target(app) {
-        let mut layout = layout.write();
-        layout.set_content(pane, content(&place, run));
-        layout.focus(pane);
-    }
-    let mut projects = app.projects;
-    projects.write().select(project);
+    open(app, content(&place, run), Placement::Reuse);
 }
 
 /// The runs the palette offers: every listed one, with where it is.

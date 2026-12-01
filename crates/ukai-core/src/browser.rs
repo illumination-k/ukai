@@ -1,5 +1,5 @@
 //! Browser panes: a web page served on a port of this machine, or of a
-//! gateway agent's workspace through a tunnel (`ukai_acp::ports`).
+//! gateway agent's workspace through a tunnel (`ukai_gateway_client::ports`).
 //!
 //! What the app needs to decide headless lives here: reading the port the
 //! user typed, and telling which previews an agent asked for since the app

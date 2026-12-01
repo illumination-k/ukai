@@ -1,6 +1,6 @@
 //! The diff pane: everything that changed in a workspace's checkout, as
-//! `git diff` has it ([`ukai_acp::checkout::diff`]) — this machine's, or a
-//! gateway agent's in its pod — from where its branch left the default
+//! `git diff` has it (`ukai_workspace::checkout::diff`) — this machine's, or
+//! a gateway agent's in its pod — from where its branch left the default
 //! branch, or from `HEAD`. Its lines take comments like the diffs of an
 //! agent's tool calls, and they go to an agent pane working in the same
 //! checkout, with its next prompt.
@@ -14,19 +14,19 @@
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use ukai_acp::Checkout;
 use ukai_core::annotation::{self, Filter, Placement};
 use ukai_core::diff::{self, ChangeKind, FileChange};
 use ukai_core::review::PULL_REQUEST_PROMPT;
 use ukai_core::{PaneContent, PaneId, ProjectId, ReportSource, sidebar};
 use ukai_domain::checkout::{CheckoutDiff, DiffBase};
 use ukai_domain::review::{AnnotateRequest, Annotation, Priority, Review};
+use ukai_gateway_client::Checkout;
 
 use crate::agent_pane::{agent_idle, ask, use_review};
 use crate::diff_view::{AnnotationCard, DiffLines, LineNote, NoteActions};
 use crate::follow::poll;
 use crate::icons::{Icon, Svg};
-use crate::layout::show_content;
+use crate::layout::open;
 use crate::markdown::Markdown;
 use crate::projects::{AppSignals, at_place};
 
@@ -37,17 +37,16 @@ const RELOAD: Duration = Duration::from_secs(10);
 const MAX_FILE_LINES: usize = 3000;
 
 /// Show the changes of `place` in `project`: focus the pane already showing
-/// them, else open one where [`launch_target`] puts it.
+/// them, else open one.
 pub fn open_diff(app: AppSignals, project: &ProjectId, place: &ReportSource) {
-    show_content(
+    open(
         app,
         PaneContent::Diff {
             project: project.clone(),
             place: place.clone(),
         },
+        ukai_core::Placement::Reuse,
     );
-    let mut projects = app.projects;
-    projects.write().select(project);
 }
 
 /// Whether a diff pane shows the changes of `place` in `project`.
