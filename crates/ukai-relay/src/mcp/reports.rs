@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
 use serde_json::Value;
-use ukai_acp::reports::{PublishEndpoint, PublishError};
 use ukai_config::Reports;
 use ukai_domain::report::ReportTree;
+use ukai_gateway_client::reports::{PublishEndpoint, PublishError};
 
 use super::{LIST_REPORTS, session_of};
 

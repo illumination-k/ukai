@@ -12,35 +12,20 @@ description = "ACP client connections (HTTP, WebSocket, stdio) for ukai"
 agent-client-protocol = { workspace = true, features = ["process"] }
 agent-client-protocol-http = { workspace = true, features = ["client"] }
 base64 = { workspace = true }
-futures = { workspace = true }
-http-body-util = { workspace = true }
-ignore = { workspace = true }
-percent-encoding = { workspace = true }
-# The terminal pane's shell, here and (through the relay) in a pod.
-portable-pty = { workspace = true }
 reqwest = { workspace = true, features = ["json", "rustls"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "io-util", "process"] }
-# Only the framing: the tunnel's upgrade goes through reqwest, which has the
-# agent's TLS configuration and headers.
-tokio-tungstenite = { workspace = true, features = ["handshake"] }
-# The gateway's gRPC services, spoken as gRPC-Web over reqwest (`grpc`).
-tonic = { workspace = true }
-tonic-web = { workspace = true }
-tower = { workspace = true }
 tracing = { workspace = true }
 ukai-config = { workspace = true }
 ukai-domain = { workspace = true }
-ukai-proto = { workspace = true }
 
 # `${keychain:NAME}` references; already in the tree through native-tls.
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = { workspace = true }
 
 [dev-dependencies]
-axum = { workspace = true }
 rstest = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }

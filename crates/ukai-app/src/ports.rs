@@ -11,14 +11,14 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use ukai_acp::PortsEndpoint;
-use ukai_acp::ports::PortsError;
 use ukai_config::AgentSpec;
 use ukai_core::Placement;
 use ukai_core::browser::{new_previews, parse_target};
 use ukai_core::sidebar::{Fold, Node};
 use ukai_core::{PaneContent, PaneId, ProjectId, ReportSource};
 use ukai_domain::ports::{PortListing, Preview};
+use ukai_gateway_client::PortsEndpoint;
+use ukai_gateway_client::ports::PortsError;
 
 use crate::follow::{Endpoints, Workspace, followed, relist, workspaces};
 use crate::icons::{Icon, Svg};

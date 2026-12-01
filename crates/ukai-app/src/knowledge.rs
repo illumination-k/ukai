@@ -10,11 +10,11 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_config::AgentSpec;
 use ukai_core::Placement;
 use ukai_core::{PaneContent, ProjectId};
 use ukai_domain::knowledge::{self, Editor, Listing, NoteSummary};
+use ukai_gateway_client::knowledge::{KnowledgeEndpoint, KnowledgeError};
 
 use crate::follow::Workspace;
 use crate::layout::{open, open_in};

@@ -1,10 +1,10 @@
 //! The tools that run ayaito flows: workflows of agents and code as typed
 //! graphs, which the agent writes and starts in its checkout.
 //!
-//! A run is a process of its own (`ukai_acp::flows::start`), so it goes on
-//! when the turn ends, and ayaito saves what it does where the relay reads
-//! it back for the user (`crate::flows`), who follows it on its graph in a
-//! pane. Messages to a run's agents go through ayaito's command line.
+//! A run is a process of its own (`ukai_workspace::flows::start`), so it
+//! goes on when the turn ends, and ayaito saves what it does where the relay
+//! reads it back for the user (`crate::flows`), who follows it on its graph
+//! in a pane. Messages to a run's agents go through ayaito's command line.
 //!
 //! The server cannot start a turn, so by itself nothing tells the agent
 //! that a run ended. With a [`Waking`], `run_flow` records which session
@@ -17,9 +17,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use ukai_acp::flows::{FlowError, Store};
 use ukai_domain::flow;
 use ukai_domain::flow::{Order, RunState, StartRequest};
+use ukai_workspace::flows::{FlowError, Store};
 
 const RUN_FLOW: &str = "run_flow";
 const READ_FLOW: &str = "read_flow";
@@ -311,7 +311,7 @@ async fn run(root: &Path, offer: &Offer, arguments: &Value) -> Result<String, St
     let store = Store::of(root).await;
     let root = root.to_owned();
     let started =
-        tokio::task::spawn_blocking(move || ukai_acp::flows::start(&root, &store, &request))
+        tokio::task::spawn_blocking(move || ukai_workspace::flows::start(&root, &store, &request))
             .await
             .map_err(|error| error.to_string())?
             .map_err(said)?;
@@ -438,7 +438,7 @@ async fn order(
     };
     let whole_run = sent.node.is_none();
     let store = Store::of(root).await;
-    let ordered = ukai_acp::flows::order(root, &store, run, &sent)
+    let ordered = ukai_workspace::flows::order(root, &store, run, &sent)
         .await
         .map_err(said)?;
     // The agent stopped the run itself: its end is no news to it.

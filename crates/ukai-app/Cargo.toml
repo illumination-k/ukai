@@ -35,6 +35,7 @@ ukai-acp = { workspace = true }
 ukai-config = { workspace = true }
 ukai-core = { workspace = true }
 ukai-domain = { workspace = true }
+ukai-gateway-client = { workspace = true }
 ukai-voice = { workspace = true, optional = true }
 uuid = { workspace = true }
 webbrowser = { workspace = true }

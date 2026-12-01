@@ -8,45 +8,19 @@
 //!
 //! [`updates`] tells when an agent is behind its latest release.
 //!
-//! [`reports`], [`ports`], [`schedules`], and [`knowledge`] are what a
-//! gateway agent offers besides its session, all from the endpoint next to
-//! its `/acp`: the reports it writes stay in its pod and are read back, the
-//! servers it runs there are reached through a tunnel, the gateway runs its
-//! schedules, and it keeps the knowledge of its repository.
-//!
-//! [`checkout`] is where any agent works, as the composer reaches it: the
-//! files to mention, and commands the user runs there; [`terminal`] is a
-//! shell there, for the terminal pane.
-//!
-//! What these exchange with a relay or a gateway (the types, their wire
-//! forms, and the rules both ends check) is `ukai-domain`'s; this crate is
-//! the side that connects.
+//! What a gateway agent offers besides its session (its reports, ports,
+//! schedules, knowledge, and the rest) is `ukai-gateway-client`'s, and the
+//! checkout any agent works in, as this machine or a relay reaches it, is
+//! `ukai-workspace`'s.
 
-pub mod checkout;
-pub mod flows;
 mod fs;
-mod gateway;
-pub mod gateways;
-mod grpc;
-pub mod knowledge;
-pub mod metrics;
-pub mod ports;
 pub mod reconnect;
-pub mod reports;
-pub mod schedules;
-pub mod secretary;
 mod secrets;
 mod session;
-pub mod terminal;
 pub mod updates;
 
-pub use checkout::Checkout;
-pub use flows::Flows;
 pub use fs::{FsError, FsRoot};
-pub use gateways::{GatewayAgent, GatewayEndpoint};
-pub use ports::{PortsEndpoint, Tunnel};
 pub use reconnect::ReconnectPolicy;
-pub use reports::ReportsEndpoint;
 pub use secrets::system_lookup;
 pub use session::{
     Attachment, BACKGROUND_METHOD, Background, BackgroundKind, ConfigChoice, ConfigInput,
@@ -56,7 +30,7 @@ pub use session::{
     ToolStatus, Usage, background_capability, config_event, spawn_session, spawn_session_with,
     turn_end_event, update_event,
 };
-pub use updates::{RestartEndpoint, Update, UpdateCheck};
+pub use updates::{Update, UpdateCheck};
 
 use agent_client_protocol::{AcpAgent, AcpAgentConfig};
 use agent_client_protocol_http::{HttpClient, HttpClientError};
@@ -147,7 +121,7 @@ pub fn resolve(
 
 /// What a gateway connection says about its pane: the scope (the pane's own,
 /// else the agent's default) and, when the pane has one, its key.
-fn workspace_headers(
+pub fn workspace_headers(
     workspace: Option<&PaneWorkspace>,
     default_scope: WorkspaceScope,
 ) -> Vec<(&'static str, String)> {
@@ -196,7 +170,7 @@ fn remote(
 /// `extra` the app adds itself. Every declared value is marked sensitive:
 /// they are typically credentials and must stay out of `Debug` output and
 /// logs.
-fn header_map(
+pub fn header_map(
     headers: &std::collections::BTreeMap<String, String>,
     extra: &[(&'static str, String)],
     lookup: impl Fn(Source, &str) -> Option<String> + Copy,

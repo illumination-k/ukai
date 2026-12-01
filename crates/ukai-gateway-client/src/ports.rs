@@ -27,15 +27,14 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::client::generate_key;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
+use ukai_acp::{PaneWorkspace, ResolveError};
 use ukai_config::{AgentSpec, Source};
 use ukai_domain::ports::{FORWARD_PATH, PortListing};
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::gateway::v1::ports_client::PortsClient;
 
-use crate::gateway::GatewayAgent;
-use crate::grpc::{self, Channel};
-use crate::reports::endpoint_base;
-use crate::{PaneWorkspace, ResolveError};
+use crate::gateway::{AgentEndpoint, ResolvedAgent, endpoint_base};
+use crate::grpc::{self, Failure};
 
 /// How long a listing may take.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -60,25 +59,23 @@ pub enum PortsError {
     Failed(String),
 }
 
-impl From<tonic::Status> for PortsError {
-    fn from(status: tonic::Status) -> Self {
-        match grpc::Failure::from(status) {
-            grpc::Failure::Unreachable(why) => Self::Unreachable(why),
-            grpc::Failure::NotRunning => Self::Gone,
-            grpc::Failure::NotFound => Self::Failed("the gateway has no such agent".to_owned()),
-            grpc::Failure::Denied(why) | grpc::Failure::Failed(why) => Self::Failed(why),
-            grpc::Failure::TooMany => Self::Failed("too many requests".to_owned()),
+impl From<Failure> for PortsError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Unreachable(why) => Self::Unreachable(why),
+            Failure::NotRunning => Self::Gone,
+            other => Self::Failed(other.into_message()),
         }
     }
 }
+
+grpc::from_status!(PortsError);
 
 /// Where one workspace's ports are listed and reached: a gateway agent's
 /// endpoint with the agent's headers and the pane's workspace among them.
 #[derive(Debug, Clone)]
 pub struct PortsEndpoint {
-    channel: Channel,
-    root: String,
-    agent: String,
+    agent: AgentEndpoint,
     workspace: gw::Workspace,
     /// For upgrades: no total timeout, which would cut a tunnelled
     /// connection that outlives it.
@@ -89,7 +86,7 @@ pub struct PortsEndpoint {
 impl PartialEq for PortsEndpoint {
     /// Two endpoints are the same when they reach the same workspace.
     fn eq(&self, other: &Self) -> bool {
-        (&self.root, &self.agent, &self.workspace) == (&other.root, &other.agent, &other.workspace)
+        (&self.agent, &self.workspace) == (&other.agent, &other.workspace)
     }
 }
 
@@ -101,22 +98,19 @@ impl PortsEndpoint {
         lookup: impl Fn(Source, &str) -> Option<String> + Copy,
         workspace: Option<&PaneWorkspace>,
     ) -> Result<Option<Self>, ResolveError> {
-        let Some(agent) = GatewayAgent::resolve(spec, lookup)? else {
+        let Some(agent) = ResolvedAgent::resolve(spec, lookup)? else {
             return Ok(None);
         };
         let Some(forward_base) = endpoint_base(&agent.gateway.url, FORWARD_PATH) else {
             return Ok(None);
         };
-        let channel = agent.channel(TIMEOUT)?;
         // The upgrade is not RPC: it names the workspace as `/acp` does.
         let forward = agent.gateway.workspace_client(workspace, |builder| {
             builder.connect_timeout(CONNECT_TIMEOUT)
         })?;
         Ok(Some(Self {
-            channel,
+            agent: agent.endpoint(TIMEOUT)?,
             workspace: agent.gateway.workspace(workspace),
-            root: agent.root,
-            agent: agent.id,
             forward,
             forward_base,
         }))
@@ -125,10 +119,10 @@ impl PortsEndpoint {
     /// What listens in the workspace, and the previews asked for so far.
     pub async fn list(&self) -> Result<PortListing, PortsError> {
         let request = gw::ListPortsRequest {
-            agent: self.agent.clone(),
+            agent: self.agent.agent().to_owned(),
             workspace: Some(self.workspace.clone()),
         };
-        let listing = PortsClient::new(self.channel.clone())
+        let listing = PortsClient::new(self.agent.channel())
             .list(request)
             .await?
             .into_inner();
@@ -389,7 +383,7 @@ mod tests {
     fn derives_the_ports_endpoints() {
         let endpoint = endpoint("wss://gw.example.com/agents/a/acp");
         assert_eq!(
-            (endpoint.root.as_str(), endpoint.agent.as_str()),
+            (endpoint.agent.root(), endpoint.agent.agent()),
             ("https://gw.example.com", "a")
         );
         assert_eq!(

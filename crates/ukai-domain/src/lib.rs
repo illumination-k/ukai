@@ -7,7 +7,8 @@
 //! the part that sends one and the part that keeps it agree.
 //!
 //! Nothing here connects to anything: no HTTP client, no ACP, no async
-//! runtime. Reaching an agent or a gateway is `ukai-acp`'s; what a pane
+//! runtime. Reaching an agent is `ukai-acp`'s, a gateway
+//! `ukai-gateway-client`'s, and a checkout `ukai-workspace`'s; what a pane
 //! shows is `ukai-core`'s.
 
 pub mod annotation;

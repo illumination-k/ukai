@@ -2,7 +2,9 @@
 //! frames are the terminal's bytes both ways, and text frames are
 //! [`Control`] messages: the client resizes the terminal, and the server
 //! says the shell exited before it closes. The size it starts with is in
-//! the query (`?cols=&rows=`). Running the shell is `ukai_acp::terminal`'s.
+//! the query (`?cols=&rows=`). Running the shell is
+//! `ukai_workspace::terminal`'s, and reaching a pod's
+//! `ukai_gateway_client::terminal`'s.
 
 use serde::{Deserialize, Serialize};
 

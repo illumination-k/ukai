@@ -4,8 +4,9 @@
 //! The port is either this machine's (a dev server the user or a local agent
 //! started) or one of a gateway agent's workspace, which the pane reaches
 //! through a [`Tunnel`]: a listener on `127.0.0.1` carrying each connection
-//! to the pod (see [`ukai_acp::ports`]). The page then has an ordinary local
-//! origin, so its absolute paths and a dev server's hot-reload socket work.
+//! to the pod (see [`ukai_gateway_client::ports`]). The page then has an
+//! ordinary local origin, so its absolute paths and a dev server's
+//! hot-reload socket work.
 //!
 //! The page is untrusted like a report, and confined the same way: a child
 //! web view with no IPC handler and no storage that outlives it (see
@@ -19,9 +20,10 @@ use std::time::Duration;
 
 use dioxus::desktop::wry::{NewWindowResponse, Rect, WebView, WebViewBuilder};
 use dioxus::prelude::*;
-use ukai_acp::{PaneWorkspace, Tunnel};
+use ukai_acp::PaneWorkspace;
 use ukai_core::{PaneId, ProjectId, ReportSource};
 use ukai_domain::ports::preview_path;
+use ukai_gateway_client::Tunnel;
 
 use crate::child_view::{ChildView, View, use_child_view};
 use crate::follow::{self, Workspace};

@@ -25,7 +25,8 @@
 //!
 //! `GET /agents/<id>/terminal?cols=&rows=` upgrades to a WebSocket carrying
 //! a shell in that workspace's checkout (the relay's `/terminal`, see
-//! `ukai_acp::terminal`), for a terminal pane. It never starts a pod either.
+//! `ukai_gateway_client::terminal`), for a terminal pane. It never starts a
+//! pod either.
 //!
 //! The rest is request and answer, served as gRPC and gRPC-Web on the same
 //! port ([`api`], `ukai.gateway.v1`): `Agents` lists the agents and restarts

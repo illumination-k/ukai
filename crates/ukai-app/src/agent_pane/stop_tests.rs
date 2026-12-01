@@ -7,10 +7,11 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 use rstest::rstest;
-use ukai_acp::{Checkout, PaneWorkspace, SessionEvent, SessionOptions, WorkspaceScope};
+use ukai_acp::{PaneWorkspace, SessionEvent, SessionOptions, WorkspaceScope};
 use ukai_config::{AgentSpec, Config};
 use ukai_core::state::AppState;
 use ukai_core::{Direction, Entry, PaneContent, PaneId, ProjectId, Queued, Status};
+use ukai_gateway_client::Checkout;
 
 use super::session::{end_left, in_workspace, leave_workspace, stop_question};
 use super::{AgentSession, Lease};

@@ -1,6 +1,6 @@
 //! Ports a gateway agent's workspace listens on, as its relay lists them,
 //! with the previews the agent asked the user to look at. Reading the
-//! listing and tunnelling to a port is `ukai_acp::ports`'s.
+//! listing and tunnelling to a port is `ukai_gateway_client::ports`'s.
 
 use serde::{Deserialize, Serialize};
 use ukai_proto::gateway::v1 as gw;

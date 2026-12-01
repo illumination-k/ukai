@@ -3,7 +3,7 @@
 //!
 //! `GET /terminal?cols=&rows=` upgrades to a WebSocket that carries a login
 //! shell started in the checkout on a pseudo-terminal, with the same
-//! [`ukai_acp::terminal::open`] the app uses for a local agent's: binary
+//! [`ukai_workspace::terminal::open`] the app uses for a local agent's: binary
 //! frames are the terminal's bytes both ways, text frames
 //! [`Control`] messages (the client resizes; the relay says the shell exited,
 //! then closes). Closing the WebSocket hangs up on the shell. Like
@@ -23,8 +23,8 @@ use axum::extract::{Query, State};
 use axum::response::Response;
 use axum::routing::get;
 use futures::{SinkExt, StreamExt};
-use ukai_acp::terminal::{self, TerminalEvent, TerminalPlace};
 use ukai_domain::terminal::{Control, Size, TERMINAL_PATH};
+use ukai_workspace::terminal::{self, TerminalEvent};
 
 /// The terminals open in the relay's checkout.
 #[derive(Debug, Clone, Default)]
@@ -80,7 +80,7 @@ async fn upgrade(
 
 async fn serve(socket: WebSocket, shared: Shared, size: Size) {
     let _open = Open::new(&shared.terminals);
-    let (terminal, mut events) = terminal::open(TerminalPlace::Local(shared.root), size);
+    let (terminal, mut events) = terminal::open(shared.root, size);
     let (mut tx, mut rx) = socket.split();
     loop {
         tokio::select! {

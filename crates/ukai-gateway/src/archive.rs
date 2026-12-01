@@ -1,8 +1,9 @@
 //! A copy of each workspace's reports in an S3 bucket, so they stay
 //! readable once its pod is gone.
 //!
-//! The reports an agent writes live in its pod (see `ukai_acp::reports`),
-//! and a pod idles out: after that a report request found nothing to read.
+//! The reports an agent writes live in its pod (see
+//! `ukai_gateway_client::reports`), and a pod idles out: after that a report
+//! request found nothing to read.
 //! With a bucket configured, the gateway keeps a copy: while a workspace's
 //! pod is ready it reads the relay's tree of report files every
 //! [`SYNC_INTERVAL`] (and once more before a restart stops it) and mirrors

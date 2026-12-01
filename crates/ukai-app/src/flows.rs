@@ -2,7 +2,7 @@
 //! shows one on its graph.
 //!
 //! An agent starts a flow — a workflow of agents and code — in its checkout,
-//! and ayaito saves the run there as it goes (`ukai_acp::flows`).
+//! and ayaito saves the run there as it goes (`ukai_gateway_client::flows`).
 //! [`FollowFlows`] lists the runs of every workspace the app follows, this
 //! machine's checkouts among them, for the sidebar; a run that starts where
 //! an agent pane works opens beside that pane. A [`FlowPane`] reads its run
@@ -17,8 +17,6 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use ukai_acp::Flows;
-use ukai_acp::flows::FlowError;
 use ukai_config::AgentSpec;
 use ukai_core::Placement;
 use ukai_core::flow::{Drawing, draw};
@@ -28,6 +26,8 @@ use ukai_domain::flow::{FlowListing, MAX_CHUNK, Order, RunChunk, RunState, RunSu
 use ukai_domain::flow::{
     Graph, NodeKind, NodeView, RunEvent, RunView, new_runs, parse_events, run_mark, view,
 };
+use ukai_gateway_client::Flows;
+use ukai_gateway_client::flows::FlowError;
 
 use crate::follow::{Endpoints, Workspace, followed};
 use crate::icons::{Icon, Svg};

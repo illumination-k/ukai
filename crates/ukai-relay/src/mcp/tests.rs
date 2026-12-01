@@ -7,10 +7,10 @@ use std::pin::Pin;
 use rstest::rstest;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use ukai_acp::reports::PublishError;
 use ukai_domain::annotation;
 use ukai_domain::knowledge::{Approved, ApprovedSummary, Editor, Note, NoteWrite, Provenance};
 use ukai_domain::review::{Author, Priority};
+use ukai_gateway_client::reports::PublishError;
 
 use super::*;
 

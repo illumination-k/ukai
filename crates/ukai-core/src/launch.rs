@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use ukai_acp::GatewayAgent;
 use ukai_config::{AgentSpec, Config, WorkspaceScope, gateway_agent_id};
+use ukai_gateway_client::GatewayAgent;
 
 /// What a gateway last answered when asked for its agents.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -3,7 +3,7 @@
 //! them and the app that edits them agree, and so it is tested here.
 //!
 //! How the types go over the wire is [`wire`]'s; reaching a gateway's
-//! schedules is `ukai_acp::schedules`'s.
+//! schedules is `ukai_gateway_client::schedules`'s.
 //! Times are Unix seconds in storage; cron patterns ([`Cron`]) are read at
 //! the offset from UTC the schedule's author saved them with.
 

@@ -35,8 +35,8 @@
 //! session.
 //!
 //! In a gateway's pod it also hands the agent the knowledge the gateway
-//! keeps for the project (`ukai_acp::knowledge`): a project `gateway.toml`
-//! names, whose repositories share it, or else the agent's repository: the notes so far in
+//! keeps for the project (`ukai_gateway_client::knowledge`): a project
+//! `gateway.toml` names, whose repositories share it, or else the agent's repository: the notes so far in
 //! the instructions (those on demand only counted by tag), and tools to list
 //! them by tag, read, write, and delete them, so what the agent learns
 //! outlives the session without being committed.
@@ -57,9 +57,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use ukai_acp::knowledge::{KnowledgeEndpoint, KnowledgeError};
 use ukai_domain::knowledge::NoteSummary;
 use ukai_domain::knowledge::{SOURCES_MAX, TAGS_MAX};
+use ukai_gateway_client::knowledge::{KnowledgeEndpoint, KnowledgeError};
 
 /// The server's name in `mcpServers`; agents prefix its tools with it.
 pub const SERVER_NAME: &str = "ukai";

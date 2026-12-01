@@ -1,80 +1,30 @@
 //! A shell in the checkout an agent works in, for the terminal pane.
 //!
-//! ACP's `terminal/*` goes the other way (the agent asks the client to run
-//! something), so ukai opens the user's own shell itself, as it runs `!`
-//! commands ([`crate::checkout`]). A local agent's checkout is the project
-//! root: the shell runs here, on a pseudo-terminal. A gateway agent's is in
-//! its pod: the relay there serves [`TERMINAL_PATH`] with the same [`open`],
-//! and the gateway passes the WebSocket through per workspace, as it does a
-//! port's (`crate::ports`).
+//! A local agent's checkout is the project root: the shell runs here, on a
+//! pseudo-terminal (`ukai_workspace::terminal`). A gateway agent's is in its
+//! pod: the relay there serves [`TERMINAL_PATH`] with the same shell, and the
+//! gateway passes the WebSocket through per workspace, as it does a port's
+//! (`crate::ports`).
 //!
 //! On that WebSocket, binary frames are the terminal's bytes both ways, and
 //! text frames are [`Control`] messages: the client resizes the terminal,
 //! and the server says the shell exited before it closes. The size it starts
 //! with is in the query (`?cols=&rows=`).
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use futures::{SinkExt, StreamExt};
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+use ukai_acp::{PaneWorkspace, ResolveError};
 use ukai_config::{AgentSpec, Source};
 use ukai_domain::terminal::{Control, Size, TERMINAL_PATH};
+use ukai_workspace::terminal::Input;
+pub use ukai_workspace::terminal::{Terminal, TerminalEvent};
 
-use crate::gateway::GatewayAgent;
+use crate::gateway::{ResolvedAgent, endpoint_base};
 use crate::ports::{UpgradeError, upgrade};
-use crate::reports::endpoint_base;
-use crate::{PaneWorkspace, ResolveError};
-
-/// Bytes read from the terminal at a time.
-const CHUNK: usize = 16 * 1024;
-
-/// What a terminal does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TerminalEvent {
-    /// Bytes for the screen.
-    Output(Vec<u8>),
-    /// The shell exited; nothing follows.
-    Exited(Option<i32>),
-    /// The terminal could not start or was cut off; nothing follows.
-    Failed(String),
-}
-
-enum Input {
-    Bytes(Vec<u8>),
-    Resize(Size),
-}
-
-/// The keyboard end of an open terminal. Dropping it ends the shell (a
-/// local one is hung up on; a workspace's is closed, which the relay does
-/// the same with).
-#[derive(Debug, Clone)]
-pub struct Terminal {
-    input: mpsc::UnboundedSender<Input>,
-}
-
-impl std::fmt::Debug for Input {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Bytes(bytes) => write!(f, "Bytes({})", bytes.len()),
-            Self::Resize(size) => write!(f, "Resize({size:?})"),
-        }
-    }
-}
-
-impl Terminal {
-    /// Type `bytes` into the terminal.
-    pub fn write(&self, bytes: Vec<u8>) {
-        let _ = self.input.send(Input::Bytes(bytes));
-    }
-
-    pub fn resize(&self, size: Size) {
-        let _ = self.input.send(Input::Resize(size.clamped()));
-    }
-}
 
 /// Where a terminal's shell runs.
 #[derive(Debug, Clone)]
@@ -108,141 +58,19 @@ pub fn open(
     place: TerminalPlace,
     size: Size,
 ) -> (Terminal, mpsc::UnboundedReceiver<TerminalEvent>) {
-    let (input_tx, input) = mpsc::unbounded_channel();
+    let endpoint = match place {
+        TerminalPlace::Local(root) => return ukai_workspace::terminal::open(root, size),
+        TerminalPlace::Gateway(endpoint) => endpoint,
+    };
+    let (terminal, input) = Terminal::channel();
     let (events, events_rx) = mpsc::unbounded_channel();
     let size = size.clamped();
     tokio::spawn(async move {
-        let end = match place {
-            TerminalPlace::Local(root) => run_local(&root, size, input, &events).await,
-            TerminalPlace::Gateway(endpoint) => run_remote(&endpoint, size, input, &events).await,
-        };
-        if let Some(end) = end {
+        if let Some(end) = run_remote(&endpoint, size, input, &events).await {
             let _ = events.send(end);
         }
     });
-    (Terminal { input: input_tx }, events_rx)
-}
-
-/// The user's shell, as a login shell, in `root`.
-fn pty(size: Size) -> PtySize {
-    PtySize {
-        rows: size.rows,
-        cols: size.cols,
-        pixel_width: 0,
-        pixel_height: 0,
-    }
-}
-
-fn shell(root: &Path) -> CommandBuilder {
-    let mut command = CommandBuilder::new_default_prog();
-    command.cwd(root);
-    command.env("TERM", "xterm-256color");
-    command.env("COLORTERM", "truecolor");
-    command.env("TERM_PROGRAM", "ukai");
-    command
-}
-
-/// Run a shell on a pseudo-terminal here until it exits or the [`Terminal`]
-/// is dropped. The pty's ends block, so each has a thread of its own.
-async fn run_local(
-    root: &Path,
-    size: Size,
-    mut input: mpsc::UnboundedReceiver<Input>,
-    events: &mpsc::UnboundedSender<TerminalEvent>,
-) -> Option<TerminalEvent> {
-    let pair = match native_pty_system().openpty(pty(size)) {
-        Ok(pair) => pair,
-        Err(error) => {
-            return Some(TerminalEvent::Failed(format!(
-                "cannot open a terminal: {error}"
-            )));
-        }
-    };
-    let mut child = match pair.slave.spawn_command(shell(root)) {
-        Ok(child) => child,
-        Err(error) => {
-            return Some(TerminalEvent::Failed(format!(
-                "cannot start a shell: {error}"
-            )));
-        }
-    };
-    // Only the shell holds the terminal's end now, so the output ends with it.
-    drop(pair.slave);
-    let master = pair.master;
-    let (mut reader, mut writer) = match (master.try_clone_reader(), master.take_writer()) {
-        (Ok(reader), Ok(writer)) => (reader, writer),
-        (Err(error), _) | (_, Err(error)) => {
-            let _ = child.kill();
-            return Some(TerminalEvent::Failed(format!(
-                "cannot use the terminal: {error}"
-            )));
-        }
-    };
-    let mut killer = child.clone_killer();
-    let (output_tx, mut output) = mpsc::unbounded_channel::<Vec<u8>>();
-    std::thread::spawn(move || {
-        let mut buffer = vec![0u8; CHUNK];
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) | Err(_) => break,
-                Ok(read) => {
-                    let Some(read) = buffer.get(..read) else {
-                        break;
-                    };
-                    if output_tx.send(read.to_vec()).is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    });
-    let (keys, typed) = std::sync::mpsc::channel::<Vec<u8>>();
-    std::thread::spawn(move || {
-        for bytes in typed {
-            if writer
-                .write_all(&bytes)
-                .and_then(|()| writer.flush())
-                .is_err()
-            {
-                break;
-            }
-        }
-    });
-    let exit = tokio::task::spawn_blocking(move || child.wait());
-    loop {
-        tokio::select! {
-            command = input.recv() => match command {
-                Some(Input::Bytes(bytes)) => {
-                    let _ = keys.send(bytes);
-                }
-                Some(Input::Resize(size)) => {
-                    if let Err(error) = master.resize(pty(size)) {
-                        tracing::debug!(%error, "cannot resize a terminal");
-                    }
-                }
-                None => {
-                    // No one is looking: hang up.
-                    let _ = killer.kill();
-                    return None;
-                }
-            },
-            bytes = output.recv() => match bytes {
-                Some(bytes) => {
-                    if events.send(TerminalEvent::Output(bytes)).is_err() {
-                        let _ = killer.kill();
-                        return None;
-                    }
-                }
-                None => break,
-            },
-        }
-    }
-    let code = exit
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .and_then(|status| i32::try_from(status.exit_code()).ok());
-    Some(TerminalEvent::Exited(code))
+    (terminal, events_rx)
 }
 
 /// Carry a workspace's terminal over its WebSocket until the shell exits,
@@ -334,7 +162,7 @@ impl TerminalEndpoint {
         lookup: impl Fn(Source, &str) -> Option<String> + Copy,
         workspace: Option<&PaneWorkspace>,
     ) -> Result<Option<Self>, ResolveError> {
-        let Some(agent) = GatewayAgent::resolve(spec, lookup)? else {
+        let Some(agent) = ResolvedAgent::resolve(spec, lookup)? else {
             return Ok(None);
         };
         let Some(base) = endpoint_base(&agent.gateway.url, TERMINAL_PATH) else {

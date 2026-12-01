@@ -22,7 +22,9 @@ tracing-subscriber = { workspace = true }
 ukai-acp = { workspace = true }
 ukai-config = { workspace = true }
 ukai-domain = { workspace = true }
+ukai-gateway-client = { workspace = true }
 ukai-proto = { workspace = true }
+ukai-workspace = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { workspace = true, features = ["process", "pthread", "signal"] }

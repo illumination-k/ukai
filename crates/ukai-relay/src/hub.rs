@@ -77,7 +77,7 @@ pub enum Output {
         session: String,
     },
     /// What `session`'s messages say happened, for measuring its turns
-    /// ([`ukai_acp::metrics`]): whoever is connected, as a client would hear it.
+    /// ([`crate::metrics`]): whoever is connected, as a client would hear it.
     Metered {
         session: String,
         event: SessionEvent,

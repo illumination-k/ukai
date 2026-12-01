@@ -10126,13 +10126,7 @@ version = "0.0.0"
 dependencies = [
  "agent-client-protocol",
  "agent-client-protocol-http",
- "axum",
  "base64 0.23.1",
- "futures",
- "http-body-util",
- "ignore",
- "percent-encoding",
- "portable-pty",
  "reqwest",
  "rstest",
  "security-framework",
@@ -10141,14 +10135,9 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-tungstenite 0.30.0",
- "tonic",
- "tonic-web",
- "tower",
  "tracing",
  "ukai-config",
  "ukai-domain",
- "ukai-proto",
 ]
 
 [[package]]
@@ -10174,6 +10163,7 @@ dependencies = [
  "ukai-config",
  "ukai-core",
  "ukai-domain",
+ "ukai-gateway-client",
  "ukai-voice",
  "uuid",
  "webbrowser",
@@ -10209,6 +10199,8 @@ dependencies = [
  "ukai-acp",
  "ukai-config",
  "ukai-domain",
+ "ukai-gateway-client",
+ "ukai-workspace",
 ]
 
 [[package]]
@@ -10256,7 +10248,34 @@ dependencies = [
  "ukai-acp",
  "ukai-config",
  "ukai-domain",
+ "ukai-gateway-client",
  "ukai-proto",
+]
+
+[[package]]
+name = "ukai-gateway-client"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "futures",
+ "http-body-util",
+ "percent-encoding",
+ "reqwest",
+ "rstest",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "tonic",
+ "tonic-web",
+ "tower",
+ "tracing",
+ "ukai-acp",
+ "ukai-config",
+ "ukai-domain",
+ "ukai-proto",
+ "ukai-workspace",
 ]
 
 [[package]]
@@ -10292,7 +10311,9 @@ dependencies = [
  "ukai-acp",
  "ukai-config",
  "ukai-domain",
+ "ukai-gateway-client",
  "ukai-proto",
+ "ukai-workspace",
 ]
 
 [[package]]
@@ -10324,6 +10345,22 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "whisper-rs",
+]
+
+[[package]]
+name = "ukai-workspace"
+version = "0.0.0"
+dependencies = [
+ "ignore",
+ "portable-pty",
+ "rstest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "ukai-domain",
 ]
 
 [[package]]

@@ -2,8 +2,9 @@
 //!
 //! An agent starts a workflow of agents and code in its pod (through the
 //! MCP server's `run_flow`, or `ayaito run` in its shell), and ayaito saves
-//! each run as a folder outside the working tree (`ukai_acp::flows`). The
-//! relay serves, next to `/acp`, and `ukai-gateway` passes on per workspace:
+//! each run as a folder outside the working tree (`ukai_workspace::flows`).
+//! The relay serves, next to `/acp`, and `ukai-gateway` passes on per
+//! workspace:
 //!
 //! - `GET /flows` … the runs kept for the checkout, the one written last
 //!   first.
@@ -45,9 +46,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use ukai_acp::flows::{FlowError, Store, blocking};
 use ukai_domain::flow::{FLOWS_PATH, Order, ReadQuery};
 use ukai_domain::metrics::FlowRunRecord;
+use ukai_workspace::flows::{FlowError, Store, blocking};
 
 /// `GET /flows`, and `GET` and `POST /flows/{run}`, for the checkout at
 /// `root`.
@@ -94,7 +95,7 @@ async fn order(
     Json(sent): Json<Order>,
 ) -> Response {
     let store = Store::of(&root).await;
-    match ukai_acp::flows::order(&root, &store, &run, &sent).await {
+    match ukai_workspace::flows::order(&root, &store, &run, &sent).await {
         Ok(ordered) => Json(ordered).into_response(),
         Err(error) => refusal(error),
     }
@@ -299,8 +300,11 @@ fn unmetered(store: &Store) -> Vec<(FlowRunRecord, PathBuf, u64)> {
 }
 
 /// Sends a run's record to the gateway at `endpoint`.
-pub async fn send(endpoint: &ukai_acp::metrics::MetricsEndpoint, record: FlowRunRecord) -> Sent {
-    use ukai_acp::metrics::RecordError;
+pub async fn send(
+    endpoint: &ukai_gateway_client::metrics::MetricsEndpoint,
+    record: FlowRunRecord,
+) -> Sent {
+    use ukai_gateway_client::metrics::RecordError;
     let run = record.run.clone();
     match endpoint.record_flow(record).await {
         Ok(()) => {

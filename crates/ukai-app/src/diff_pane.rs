@@ -1,6 +1,6 @@
 //! The diff pane: everything that changed in a workspace's checkout, as
-//! `git diff` has it ([`ukai_acp::checkout::diff`]) — this machine's, or a
-//! gateway agent's in its pod — from where its branch left the default
+//! `git diff` has it (`ukai_workspace::checkout::diff`) — this machine's, or
+//! a gateway agent's in its pod — from where its branch left the default
 //! branch, or from `HEAD`. Its lines take comments like the diffs of an
 //! agent's tool calls, and they go to an agent pane working in the same
 //! checkout, with its next prompt.
@@ -14,13 +14,13 @@
 use std::time::Duration;
 
 use dioxus::prelude::*;
-use ukai_acp::Checkout;
 use ukai_core::annotation::{self, Filter, Placement};
 use ukai_core::diff::{self, ChangeKind, FileChange};
 use ukai_core::review::PULL_REQUEST_PROMPT;
 use ukai_core::{PaneContent, PaneId, ProjectId, ReportSource, sidebar};
 use ukai_domain::checkout::{CheckoutDiff, DiffBase};
 use ukai_domain::review::{AnnotateRequest, Annotation, Priority, Review};
+use ukai_gateway_client::Checkout;
 
 use crate::agent_pane::{agent_idle, ask, use_review};
 use crate::diff_view::{AnnotationCard, DiffLines, LineNote, NoteActions};

@@ -1,48 +1,14 @@
-//! What each turn of a session took — time, tokens, tool calls — to find
-//! where agents spend their turns (see "ターンのメトリクス" in
-//! `docs/design.md`). A gateway agent's relay folds its sessions' events into
-//! a [`TurnRecord`] per turn with [`Recorder`] and sends each to the gateway
-//! ([`MetricsEndpoint`]), which has `ukai-store` keep it. The app reads a
-//! workspace's turns back through the gateway ([`MetricsReader`]).
-//!
-//! A run of an ayaito flow is no part of a turn: its agents are not the
-//! session's. The relay sends what each run took, read from its folder
-//! (`crate::flows::Store::measure`), the same way
-//! ([`MetricsEndpoint::record_flow`]), and the summary a reader gets holds
-//! the runs beside the turns.
+//! What each turn of a session took — time, tokens, tool calls — folded
+//! from its events into a [`TurnRecord`] per turn (see "ターンのメトリクス"
+//! in `docs/design.md`).
 //!
 //! Times are taken as events arrive: a phase runs from its first event until
 //! the next event of another kind.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ukai_domain::metrics::{Context, FlowRunRecord, Tokens, ToolRecord, TurnRecord, TurnsSummary};
-
-use crate::{ConfigOption, ConfigValue, ResolveError, SessionEvent, TokenUsage, ToolStatus, Usage};
-
-impl From<TokenUsage> for Tokens {
-    fn from(usage: TokenUsage) -> Self {
-        Self {
-            total: usage.total,
-            input: usage.input,
-            output: usage.output,
-            thought: usage.thought,
-            cached_read: usage.cached_read,
-            cached_write: usage.cached_write,
-        }
-    }
-}
-
-impl From<&Usage> for Context {
-    fn from(usage: &Usage) -> Self {
-        Self {
-            used: usage.used,
-            size: usage.size,
-            cost: usage.cost.as_ref().map(|cost| cost.amount),
-            currency: usage.cost.as_ref().map(|cost| cost.currency.clone()),
-        }
-    }
-}
+use ukai_acp::{ConfigOption, ConfigValue, SessionEvent, TokenUsage, ToolStatus, Usage};
+use ukai_domain::metrics::{Context, Tokens, ToolRecord, TurnRecord};
 
 /// Folds a session's events into a [`TurnRecord`] per turn.
 #[derive(Debug, Default)]
@@ -395,191 +361,10 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// Recording the turns of an agent pod's own workspace, as its relay does:
-/// the gateway knows the workspace and agent by the relay's token.
-#[derive(Debug, Clone)]
-pub struct MetricsEndpoint {
-    channel: crate::grpc::Channel,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum RecordError {
-    #[error("{}", .0.join("; "))]
-    Refused(Vec<String>),
-    #[error("the gateway keeps no metrics")]
-    Unavailable,
-    #[error("the gateway's metrics failed: {0}")]
-    Failed(String),
-}
-
-impl MetricsEndpoint {
-    /// The gateway at `gateway` (e.g. `http://ukai-gateway`), with the
-    /// relay's `token`.
-    pub fn for_workspace(gateway: &str, token: &str) -> Result<Self, ResolveError> {
-        let (channel, _) = crate::grpc::pod_channel(gateway, token, TIMEOUT)?;
-        Ok(Self { channel })
-    }
-
-    pub async fn record(&self, turn: TurnRecord) -> Result<(), RecordError> {
-        use ukai_proto::gateway::v1 as gw;
-        use ukai_proto::gateway::v1::workspace_metrics_client::WorkspaceMetricsClient;
-        kept(
-            WorkspaceMetricsClient::new(self.channel.clone())
-                .record(gw::WorkspaceRecordRequest {
-                    turn: Some(turn.into()),
-                })
-                .await,
-        )
-    }
-
-    /// Record `run` of a flow in the workspace's checkout, in place of what
-    /// was recorded of that run before.
-    pub async fn record_flow(&self, run: FlowRunRecord) -> Result<(), RecordError> {
-        use ukai_proto::gateway::v1 as gw;
-        use ukai_proto::gateway::v1::workspace_metrics_client::WorkspaceMetricsClient;
-        kept(
-            WorkspaceMetricsClient::new(self.channel.clone())
-                .record_flow(gw::WorkspaceRecordFlowRequest {
-                    run: Some(run.into()),
-                })
-                .await,
-        )
-    }
-}
-
-/// Whether the gateway kept what it was sent.
-fn kept(
-    answer: Result<tonic::Response<ukai_proto::metrics::v1::RecordResponse>, tonic::Status>,
-) -> Result<(), RecordError> {
-    let response = answer
-        .map_err(|status| match status.code() {
-            tonic::Code::Unavailable => RecordError::Unavailable,
-            _ => RecordError::Failed(status.message().to_owned()),
-        })?
-        .into_inner();
-    if response.problems.is_empty() {
-        Ok(())
-    } else {
-        Err(RecordError::Refused(response.problems))
-    }
-}
-
-const TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Reading the turns of a gateway agent's workspace, or of every workspace
-/// of a gateway, as the app does.
-#[derive(Debug, Clone)]
-pub struct MetricsReader {
-    channel: crate::grpc::Channel,
-    /// The gateway's root, which tells gateways apart.
-    root: String,
-    agent: String,
-    /// `None` for every workspace, of every agent.
-    workspace: Option<ukai_proto::gateway::v1::Workspace>,
-}
-
-impl MetricsReader {
-    /// The turns of `workspace` for `spec`, or `None` when the agent is not
-    /// a gateway agent: only a gateway's relays measure turns.
-    pub fn resolve(
-        spec: &ukai_config::AgentSpec,
-        lookup: impl Fn(ukai_config::Source, &str) -> Option<String> + Copy,
-        workspace: Option<&crate::PaneWorkspace>,
-    ) -> Result<Option<Self>, ResolveError> {
-        let Some(agent) = crate::gateway::GatewayAgent::resolve(spec, lookup)? else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            channel: agent.channel(TIMEOUT)?,
-            workspace: Some(agent.gateway.workspace(workspace)),
-            root: agent.root,
-            agent: agent.id,
-        }))
-    }
-
-    /// The turns of every workspace and agent of the gateway behind `spec`,
-    /// or `None` when it is not a gateway agent.
-    pub fn every_workspace(
-        spec: &ukai_config::AgentSpec,
-        lookup: impl Fn(ukai_config::Source, &str) -> Option<String> + Copy,
-    ) -> Result<Option<Self>, ResolveError> {
-        let Some(agent) = crate::gateway::GatewayAgent::resolve(spec, lookup)? else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            channel: agent.channel(TIMEOUT)?,
-            workspace: None,
-            root: agent.root,
-            agent: String::new(),
-        }))
-    }
-
-    /// The gateway's root URL: readers of one gateway read the same turns.
-    pub fn gateway(&self) -> &str {
-        &self.root
-    }
-
-    /// The workspace's turns, or every workspace's (only `session`'s, if
-    /// given), newest first, at most `limit` (0 for the store's limit).
-    pub async fn list(
-        &self,
-        session: Option<&str>,
-        limit: u32,
-    ) -> Result<Vec<TurnRecord>, RecordError> {
-        use ukai_proto::gateway::v1 as gw;
-        use ukai_proto::gateway::v1::metrics_client::MetricsClient;
-        let listed = MetricsClient::new(self.channel.clone())
-            .list(gw::ListTurnsRequest {
-                agent: self.agent.clone(),
-                workspace: self.workspace.clone(),
-                session: session.map(str::to_owned),
-                limit,
-                every_workspace: self.workspace.is_none(),
-            })
-            .await
-            .map_err(|status| match status.code() {
-                tonic::Code::Unavailable => RecordError::Unavailable,
-                _ => RecordError::Failed(status.message().to_owned()),
-            })?
-            .into_inner();
-        Ok(listed.turns.into_iter().map(Into::into).collect())
-    }
-}
-
-impl MetricsReader {
-    /// What the workspace's turns, or every workspace's, took, as the
-    /// gateway's store sums them up: only turns since `since_ms` if given,
-    /// with `recent` of the newest turns and slowest calls (0 for the
-    /// store's default).
-    pub async fn summarize(
-        &self,
-        since_ms: Option<u64>,
-        recent: u32,
-    ) -> Result<TurnsSummary, RecordError> {
-        use ukai_proto::gateway::v1 as gw;
-        use ukai_proto::gateway::v1::metrics_client::MetricsClient;
-        let summary = MetricsClient::new(self.channel.clone())
-            .summarize(gw::SummarizeTurnsRequest {
-                agent: self.agent.clone(),
-                workspace: self.workspace.clone(),
-                every_workspace: self.workspace.is_none(),
-                since_ms,
-                recent,
-            })
-            .await
-            .map_err(|status| match status.code() {
-                tonic::Code::Unavailable => RecordError::Unavailable,
-                _ => RecordError::Failed(status.message().to_owned()),
-            })?
-            .into_inner();
-        Ok(summary.into())
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{PromptCaps, RestoreOutcome};
     use rstest::rstest;
+    use ukai_acp::{PromptCaps, RestoreOutcome};
 
     use super::*;
 
@@ -840,7 +625,7 @@ mod tests {
             SessionEvent::Usage(Usage {
                 used: 53_000,
                 size: 200_000,
-                cost: Some(crate::Cost {
+                cost: Some(ukai_acp::Cost {
                     amount: 0.05,
                     currency: "USD".into(),
                 }),

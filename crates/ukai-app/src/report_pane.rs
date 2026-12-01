@@ -14,10 +14,10 @@
 //!
 //! A report of a gateway agent's workspace is in a pod, not on this machine,
 //! so the same protocol handler fetches it through the gateway instead of
-//! reading a file ([`ukai_acp::reports`]). Everything the view is confined by
-//! — no IPC handler, no storage, the content security policy, one web view
-//! per report — is the same either way; only where the bytes come from
-//! differs, and what may be read is then the relay's decision.
+//! reading a file ([`ukai_gateway_client::reports`]). Everything the view
+//! is confined by — no IPC handler, no storage, the content security policy,
+//! one web view per report — is the same either way; only where the bytes
+//! come from differs, and what may be read is then the relay's decision.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -28,13 +28,13 @@ use dioxus::desktop::wry::{
     NewWindowResponse, Rect, RequestAsyncResponder, WebView, WebViewBuilder,
 };
 use dioxus::prelude::*;
-use ukai_acp::ReportsEndpoint;
-use ukai_acp::reports::ReportsError;
 use ukai_core::markdown::LINK_SCHEMES;
 use ukai_core::publication::Sessions;
 use ukai_core::sidebar::{Fold, Node};
 use ukai_core::{PaneContent, PaneId, ProjectId, ReportSource};
 use ukai_domain::report::{self, CONFINED_CSP, IMAGE_VIEW_QUERY, ReportFile, ReportKind};
+use ukai_gateway_client::ReportsEndpoint;
+use ukai_gateway_client::reports::ReportsError;
 
 use crate::child_view::{ChildView, use_child_view};
 use crate::follow::{self, Workspace};

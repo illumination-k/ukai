@@ -4,12 +4,13 @@
 
 use std::time::Duration;
 
+use ukai_acp::{ResolveError, header_map};
 use ukai_config::{Gateway, Source};
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::gateway::v1::agents_client::AgentsClient;
 
-use crate::grpc::{self, Channel};
-use crate::{ResolveError, header_map};
+use crate::gateway::{AgentEndpoint, endpoint_base};
+use crate::grpc::{self, Failure};
 
 /// How long a listing may take: the picker waits on it.
 const LIST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -33,24 +34,25 @@ pub enum ListError {
     Failed(String),
 }
 
-impl From<tonic::Status> for ListError {
-    fn from(status: tonic::Status) -> Self {
-        match grpc::Failure::from(status) {
-            grpc::Failure::Unreachable(why) => Self::Unreachable(why),
-            grpc::Failure::Denied(why) => Self::Failed(format!("the gateway refused: {why}")),
-            grpc::Failure::TooMany => Self::Failed("too many requests".to_owned()),
-            grpc::Failure::NotFound | grpc::Failure::NotRunning => {
+impl From<Failure> for ListError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Unreachable(why) => Self::Unreachable(why),
+            Failure::Denied(why) => Self::Failed(format!("the gateway refused: {why}")),
+            Failure::NotFound | Failure::NotRunning => {
                 Self::Failed("the gateway lists no agents".to_owned())
             }
-            grpc::Failure::Failed(why) => Self::Failed(why),
+            other => Self::Failed(other.into_message()),
         }
     }
 }
 
+grpc::from_status!(ListError);
+
 /// Where a gateway's agents are listed.
 #[derive(Debug, Clone)]
 pub struct GatewayEndpoint {
-    channel: Channel,
+    gateway: AgentEndpoint,
 }
 
 impl GatewayEndpoint {
@@ -59,7 +61,7 @@ impl GatewayEndpoint {
         lookup: impl Fn(Source, &str) -> Option<String> + Copy,
     ) -> Result<Self, ResolveError> {
         let url = ukai_config::interpolate(&gateway.url, lookup)?;
-        let root = crate::reports::endpoint_base(&url, "")
+        let root = endpoint_base(&url, "")
             .ok_or_else(|| ResolveError::Client(format!("`{url}` is not a gateway URL")))?;
         let client = reqwest::Client::builder()
             .default_headers(header_map(&gateway.headers, &[], lookup)?)
@@ -67,13 +69,13 @@ impl GatewayEndpoint {
             .build()
             .map_err(|error| ResolveError::Client(error.to_string()))?;
         Ok(Self {
-            channel: grpc::channel(client, root),
+            gateway: AgentEndpoint::gateway(client, root),
         })
     }
 
     /// The gateway's agents, by id.
     pub async fn agents(&self) -> Result<Vec<GatewayAgent>, ListError> {
-        let listing = AgentsClient::new(self.channel.clone())
+        let listing = AgentsClient::new(self.gateway.channel())
             .list(gw::ListAgentsRequest {})
             .await?
             .into_inner();

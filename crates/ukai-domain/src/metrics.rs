@@ -2,7 +2,7 @@
 //! where agents spend their turns (see "ターンのメトリクス" in
 //! `docs/design.md`): a [`TurnRecord`] per turn, which `ukai-store` keeps,
 //! and the summaries it answers with. Folding a session's events into
-//! records, and sending and reading them, is `ukai_acp::metrics`'s.
+//! records, and sending and reading them, is `ukai_gateway_client::metrics`'s.
 //!
 //! A turn does not hold what a run of an ayaito flow it started did: the
 //! run's agents are not the session's. Each run that has ended is a

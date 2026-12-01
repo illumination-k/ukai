@@ -17,6 +17,7 @@
 
 use std::time::Duration;
 
+use ukai_acp::ResolveError;
 use ukai_config::{AgentSpec, Source};
 use ukai_domain::knowledge::{Listing, Note, NoteSummary, NoteWrite, Revision, wire};
 use ukai_proto::gateway::v1 as gw;
@@ -25,9 +26,8 @@ use ukai_proto::gateway::v1::workspace_knowledge_client::WorkspaceKnowledgeClien
 use ukai_proto::knowledge::v1 as pb;
 use ukai_proto::knowledge::v1::change_response::Outcome;
 
-use crate::ResolveError;
-use crate::gateway::GatewayAgent;
-use crate::grpc::{self, Channel};
+use crate::gateway::AgentEndpoint;
+use crate::grpc::{self, Channel, Failure};
 
 #[cfg(test)]
 mod web_tests;
@@ -63,40 +63,34 @@ impl From<wire::Malformed> for KnowledgeError {
     }
 }
 
-impl From<tonic::Status> for KnowledgeError {
-    fn from(status: tonic::Status) -> Self {
-        match grpc::Failure::from(status) {
-            grpc::Failure::Unreachable(why) => Self::Unreachable(why),
-            grpc::Failure::NotFound => Self::NotFound,
-            grpc::Failure::Denied(why) => Self::Denied(why),
-            grpc::Failure::TooMany => Self::TooMany,
-            grpc::Failure::NotRunning => Self::Failed("the workspace is not running".to_owned()),
-            grpc::Failure::Failed(why) => Self::Failed(why),
+impl From<Failure> for KnowledgeError {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Unreachable(why) => Self::Unreachable(why),
+            Failure::NotFound => Self::NotFound,
+            Failure::Denied(why) => Self::Denied(why),
+            Failure::TooMany => Self::TooMany,
+            other => Self::Failed(other.into_message()),
         }
     }
 }
 
+grpc::from_status!(KnowledgeError);
+
 /// Who the gateway is asked as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asker {
-    /// A person, through the gateway agent with this id.
+    /// A person, through the gateway agent the endpoint names.
     Agent(String),
     /// An agent pod, by its relay's token.
     Workspace,
 }
 
 /// The knowledge of one scope on a gateway.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnowledgeEndpoint {
-    channel: Channel,
-    root: String,
+    gateway: AgentEndpoint,
     asker: Asker,
-}
-
-impl PartialEq for KnowledgeEndpoint {
-    fn eq(&self, other: &Self) -> bool {
-        self.root == other.root && self.asker == other.asker
-    }
 }
 
 impl KnowledgeEndpoint {
@@ -107,38 +101,34 @@ impl KnowledgeEndpoint {
         spec: &AgentSpec,
         lookup: impl Fn(Source, &str) -> Option<String> + Copy,
     ) -> Result<Option<Self>, ResolveError> {
-        let Some(agent) = GatewayAgent::resolve(spec, lookup)? else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            channel: agent.channel(TIMEOUT)?,
-            root: agent.root,
-            asker: Asker::Agent(agent.id),
-        }))
+        Ok(
+            AgentEndpoint::resolve(spec, lookup, TIMEOUT)?.map(|gateway| Self {
+                asker: Asker::Agent(gateway.agent().to_owned()),
+                gateway,
+            }),
+        )
     }
 
     /// What an agent pod uses: the gateway at `gateway` (e.g.
     /// `http://ukai-gateway`), with its relay's `token`.
     pub fn for_workspace(gateway: &str, token: &str) -> Result<Self, ResolveError> {
-        let (channel, root) = grpc::pod_channel(gateway, token, TIMEOUT)?;
         Ok(Self {
-            channel,
-            root,
+            gateway: AgentEndpoint::for_workspace(gateway, token, TIMEOUT)?,
             asker: Asker::Workspace,
         })
     }
 
     /// The gateway this reaches.
     pub fn root(&self) -> &str {
-        &self.root
+        self.gateway.root()
     }
 
     fn person(&self) -> KnowledgeClient<Channel> {
-        KnowledgeClient::new(self.channel.clone())
+        KnowledgeClient::new(self.gateway.channel())
     }
 
     fn pod(&self) -> WorkspaceKnowledgeClient<Channel> {
-        WorkspaceKnowledgeClient::new(self.channel.clone())
+        WorkspaceKnowledgeClient::new(self.gateway.channel())
     }
 
     /// Every note of the scope, by name.

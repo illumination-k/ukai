@@ -1,6 +1,7 @@
 //! The terminal pane: the user's shell in a workspace's checkout — the
 //! project root on this machine, or a gateway agent's in its pod
-//! ([`ukai_acp::terminal`]) — drawn by xterm.js in the app's web view.
+//! ([`ukai_gateway_client::terminal`]) — drawn by xterm.js in the app's web
+//! view.
 //!
 //! The shell belongs to the pane, not to its view: switching tabs builds the
 //! view again, and [`Terminals`] keeps the shell running and what it printed
@@ -20,11 +21,11 @@ use base64::Engine as _;
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use tokio::sync::mpsc;
-use ukai_acp::terminal::{Terminal, TerminalEvent, TerminalPlace};
 use ukai_core::Placement;
 use ukai_core::terminal::Backlog;
 use ukai_core::{Layout, PaneContent, PaneId, ProjectId, ReportSource};
 use ukai_domain::terminal::Size;
+use ukai_gateway_client::terminal::{Terminal, TerminalEvent, TerminalPlace};
 
 use crate::layout::{open, open_in};
 use crate::projects::{AppSignals, at_place};
@@ -127,7 +128,7 @@ fn start(app: AppSignals, pane: PaneId, project: &ProjectId, place: &ReportSourc
     let key = (project.clone(), place.clone());
     let (terminal, state) = match terminal_place(app, project, place) {
         Ok(place) => {
-            let (terminal, events) = ukai_acp::terminal::open(place, size);
+            let (terminal, events) = ukai_gateway_client::terminal::open(place, size);
             spawn_forever(follow(terminals, pane, screen.clone(), events));
             (Some(terminal), ShellState::Running)
         }

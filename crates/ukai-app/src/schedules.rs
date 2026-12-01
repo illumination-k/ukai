@@ -13,12 +13,12 @@ use std::time::Duration;
 
 use dioxus::prelude::*;
 use time::{OffsetDateTime, UtcOffset};
-use ukai_acp::schedules::{SchedulesEndpoint, SchedulesError};
 use ukai_acp::{PaneWorkspace, WorkspaceScope};
 use ukai_config::AgentSpec;
 use ukai_core::Placement;
 use ukai_core::{PaneContent, ProjectId};
 use ukai_domain::schedule::{Outcome, ScheduleInfo};
+use ukai_gateway_client::schedules::{SchedulesEndpoint, SchedulesError};
 
 use crate::agent_pane::connect;
 use crate::follow::Workspace;

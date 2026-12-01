@@ -22,9 +22,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use ukai_acp::knowledge::KnowledgeEndpoint;
 use ukai_domain::relay::{GATEWAY_URL_ENV, RELAY_PORT};
 use ukai_domain::role::{ROLE_ENV, Role};
+use ukai_gateway_client::knowledge::KnowledgeEndpoint;
 use ukai_relay::mcp;
 use ukai_relay::server::{Options, run};
 
@@ -149,7 +149,7 @@ async fn serve(cli: Cli) -> ExitCode {
         // session when a run it started ends.
         let publishing = match (&gateway, &token, sessions.clone()) {
             (Some(gateway), Some(token), Some(sessions)) => {
-                match ukai_acp::reports::PublishEndpoint::for_workspace(gateway, token) {
+                match ukai_gateway_client::reports::PublishEndpoint::for_workspace(gateway, token) {
                     Ok(endpoint) => Some(ukai_relay::mcp::Publishing {
                         publisher: Box::new(endpoint),
                         sessions,
@@ -200,7 +200,9 @@ async fn serve(cli: Cli) -> ExitCode {
             // role needs.
             Role::Secretary => {
                 if let (Some(gateway), Some(token)) = (&gateway, &token) {
-                    match ukai_acp::secretary::SecretaryEndpoint::for_workspace(gateway, token) {
+                    match ukai_gateway_client::secretary::SecretaryEndpoint::for_workspace(
+                        gateway, token,
+                    ) {
                         Ok(endpoint) => session = session.with_secretary(Box::new(endpoint)),
                         Err(error) => {
                             tracing::warn!(%error, "cannot reach the gateway for the secretary's tools");

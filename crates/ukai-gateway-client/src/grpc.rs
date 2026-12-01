@@ -13,10 +13,9 @@ use http_body_util::BodyExt;
 use tonic::Code;
 use tonic::codegen::{Bytes, http};
 use tonic_web::{GrpcWebCall, GrpcWebClientService};
+use ukai_acp::{PaneWorkspace, ResolveError};
 use ukai_config::WorkspaceScope;
 use ukai_proto::gateway::v1 as gw;
-
-use crate::PaneWorkspace;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -34,17 +33,17 @@ pub fn pod_channel(
     gateway: &str,
     token: &str,
     timeout: std::time::Duration,
-) -> Result<(Channel, String), crate::ResolveError> {
+) -> Result<(Channel, String), ResolveError> {
     let mut headers = reqwest::header::HeaderMap::new();
     let mut value = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
-        .map_err(|_| crate::ResolveError::InvalidHeader("authorization".to_owned()))?;
+        .map_err(|_| ResolveError::InvalidHeader("authorization".to_owned()))?;
     value.set_sensitive(true);
     headers.insert(reqwest::header::AUTHORIZATION, value);
     let client = reqwest::Client::builder()
         .default_headers(headers)
         .timeout(timeout)
         .build()
-        .map_err(|error| crate::ResolveError::Client(error.to_string()))?;
+        .map_err(|error| ResolveError::Client(error.to_string()))?;
     let root = gateway.trim_end_matches('/').to_owned();
     Ok((channel(client, root.clone()), root))
 }
@@ -121,10 +120,10 @@ fn trailers_at(body: &[u8]) -> Option<usize> {
 /// `wss://gw.example.com/agents/claude/acp` is `https://gw.example.com` and
 /// `claude`, where the gRPC services are `<root>/<service>/<method>`. The
 /// URL is read as for the agent's other endpoints
-/// (`crate::reports::endpoint_base`), and the id decoded as the gateway
+/// ([`crate::gateway::endpoint_base`]), and the id decoded as the gateway
 /// decodes it in a path.
 pub fn agent_root(url: &str) -> Option<(String, String)> {
-    let agent = crate::reports::endpoint_base(url, "")?;
+    let agent = crate::gateway::endpoint_base(url, "")?;
     let (root, id) = agent.rsplit_once("/agents/")?;
     let id = percent_encoding::percent_decode_str(id)
         .decode_utf8()
@@ -188,6 +187,33 @@ impl From<tonic::Status> for Failure {
         }
     }
 }
+
+impl Failure {
+    /// What went wrong, in words, for an error that has no case of its own
+    /// for it.
+    pub fn into_message(self) -> String {
+        match self {
+            Self::Unreachable(why) => format!("cannot reach the gateway: {why}"),
+            Self::NotFound => "the gateway has no such agent".to_owned(),
+            Self::Denied(why) | Self::Failed(why) => why,
+            Self::TooMany => "too many requests".to_owned(),
+            Self::NotRunning => "the workspace is not running".to_owned(),
+        }
+    }
+}
+
+/// `From<tonic::Status>` for errors made `From<Failure>`, so that `?` turns
+/// a failed call into one.
+macro_rules! from_status {
+    ($($error:ty),+ $(,)?) => {$(
+        impl From<tonic::Status> for $error {
+            fn from(status: tonic::Status) -> Self {
+                $crate::grpc::Failure::from(status).into()
+            }
+        }
+    )+};
+}
+pub(crate) use from_status;
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,4 @@
-//! Whether an agent is behind its latest release, and restarting it to
-//! catch up.
+//! Whether an agent is behind its latest release.
 //!
 //! An agent names itself in its `initialize` response (`agentInfo`). When
 //! that name is an npm package, as for `@agentclientprotocol/claude-agent-acp`,
@@ -10,21 +9,12 @@
 //! Catching up means restarting the agent so that its command fetches the
 //! release again, e.g. `npx -y <package>@latest`. A local agent restarts
 //! with its session; a gateway agent's pod is replaced through
-//! [`RestartEndpoint`].
+//! `ukai_gateway_client::restart::RestartEndpoint`.
 
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-
-use ukai_config::{AgentSpec, Source};
-
-use ukai_proto::gateway::v1 as gw;
-use ukai_proto::gateway::v1::agents_client::AgentsClient;
-
-use crate::gateway::GatewayAgent;
-use crate::grpc::{self, Channel};
-use crate::{PaneWorkspace, ResolveError};
 
 /// An agent running an older release than its latest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,75 +148,9 @@ fn parse(version: &str) -> Option<([u64; 3], bool)> {
     parts.next().is_none().then_some((numbers, pre))
 }
 
-const RESTART_TIMEOUT: Duration = Duration::from_secs(30);
-
-#[derive(Debug, thiserror::Error)]
-pub enum RestartError {
-    #[error("cannot reach the gateway: {0}")]
-    Unreachable(String),
-    #[error("{0}")]
-    Failed(String),
-}
-
-impl From<tonic::Status> for RestartError {
-    fn from(status: tonic::Status) -> Self {
-        match grpc::Failure::from(status) {
-            grpc::Failure::Unreachable(why) => Self::Unreachable(why),
-            grpc::Failure::NotFound => Self::Failed("the gateway has no such agent".to_owned()),
-            grpc::Failure::Denied(why) => Self::Failed(format!("the gateway refused: {why}")),
-            grpc::Failure::TooMany => Self::Failed("too many requests".to_owned()),
-            grpc::Failure::NotRunning => Self::Failed("the workspace is not running".to_owned()),
-            grpc::Failure::Failed(why) => Self::Failed(why),
-        }
-    }
-}
-
-/// Where a gateway agent's workspace pod is restarted (the gateway's
-/// `ukai.gateway.v1.Agents.Restart`): it stops the pod, and the next
-/// connection starts a fresh one.
-#[derive(Debug, Clone)]
-pub struct RestartEndpoint {
-    channel: Channel,
-    agent: String,
-    workspace: gw::Workspace,
-}
-
-impl RestartEndpoint {
-    /// The restart endpoint of `workspace` for `spec`, or `None` when the
-    /// agent is not a gateway agent.
-    pub fn resolve(
-        spec: &AgentSpec,
-        lookup: impl Fn(Source, &str) -> Option<String> + Copy,
-        workspace: Option<&PaneWorkspace>,
-    ) -> Result<Option<Self>, ResolveError> {
-        let Some(agent) = GatewayAgent::resolve(spec, lookup)? else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            channel: agent.channel(RESTART_TIMEOUT)?,
-            workspace: agent.gateway.workspace(workspace),
-            agent: agent.id,
-        }))
-    }
-
-    pub async fn restart(&self) -> Result<(), RestartError> {
-        let request = gw::RestartRequest {
-            agent: self.agent.clone(),
-            workspace: Some(self.workspace.clone()),
-        };
-        AgentsClient::new(self.channel.clone())
-            .restart(request)
-            .await?;
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use rstest::rstest;
-    use ukai_config::WorkspaceScope;
 
     use super::*;
 
@@ -281,33 +205,5 @@ mod tests {
         assert_eq!(check.check("@scope/agent", "2.0.0").await, None);
         assert_eq!(check.check("Other Agent", "1.0.0").await, None);
         assert_eq!(check.check("unknown", "1.0.0").await, None);
-    }
-
-    #[test]
-    fn restarts_next_to_the_gateway_acp_endpoint() {
-        let spec = AgentSpec::Gateway {
-            url: "wss://gw.example.com/agents/a/acp".into(),
-            headers: BTreeMap::new(),
-            workspace: WorkspaceScope::Shared,
-        };
-        let endpoint = RestartEndpoint::resolve(&spec, |_, _| None, None)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| panic!("a gateway agent restarts"));
-        assert_eq!(endpoint.agent, "a");
-        assert_eq!(endpoint.workspace.scope(), gw::WorkspaceScope::Shared);
-    }
-
-    #[test]
-    fn only_gateway_agents_restart_through_an_endpoint() {
-        let spec = AgentSpec::Stdio {
-            command: "agent".into(),
-            args: Vec::new(),
-            env: BTreeMap::new(),
-        };
-        assert!(matches!(
-            RestartEndpoint::resolve(&spec, |_, _| None, None),
-            Ok(None)
-        ));
     }
 }

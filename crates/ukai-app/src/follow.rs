@@ -306,8 +306,8 @@ pub async fn list_gateway_agents<E: Clone, T>(
 mod tests {
     use std::collections::BTreeMap;
 
-    use ukai_acp::ReportsEndpoint;
     use ukai_core::{Direction, Projects};
+    use ukai_gateway_client::ReportsEndpoint;
 
     use super::*;
 

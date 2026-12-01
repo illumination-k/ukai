@@ -100,9 +100,11 @@ pub async fn run(options: Options) -> std::io::Result<()> {
     // Where what the turns and the flows' runs took goes, for the gateway
     // to keep; see `crate::metrics`.
     let metrics = match (&options.gateway, &options.token) {
-        (Some(url), Some(token)) => ukai_acp::metrics::MetricsEndpoint::for_workspace(url, token)
-            .inspect_err(|error| tracing::warn!(%error, "cannot reach the gateway for metrics"))
-            .ok(),
+        (Some(url), Some(token)) => {
+            ukai_gateway_client::metrics::MetricsEndpoint::for_workspace(url, token)
+                .inspect_err(|error| tracing::warn!(%error, "cannot reach the gateway for metrics"))
+                .ok()
+        }
         _ => None,
     };
     // The runs of flows that sessions started and wait for: the relay tells

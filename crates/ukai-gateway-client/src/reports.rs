@@ -22,11 +22,13 @@
 use std::time::Duration;
 
 use reqwest::header::{CONTENT_TYPE, ETAG};
+use ukai_acp::{PaneWorkspace, ResolveError};
 use ukai_config::{AgentSpec, Source};
 use ukai_domain::report::{FILES_PATH, Listing, REPORTS_PATH};
+use ukai_proto::gateway::v1 as gw;
+use ukai_proto::gateway::v1::workspace_reports_client::WorkspaceReportsClient;
 
-use crate::gateway::Gateway;
-use crate::{PaneWorkspace, ResolveError};
+use crate::gateway::{AgentEndpoint, Gateway, endpoint_base};
 
 /// How long a request may take. Generous: the hop is client → gateway → pod,
 /// and a report can be a few megabytes of HTML.
@@ -36,7 +38,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// MCP server does: the gateway knows the workspace by the relay's token.
 #[derive(Debug, Clone)]
 pub struct PublishEndpoint {
-    channel: crate::grpc::Channel,
+    gateway: AgentEndpoint,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -53,8 +55,9 @@ impl PublishEndpoint {
     /// The gateway at `gateway` (e.g. `http://ukai-gateway`), with the
     /// relay's `token`.
     pub fn for_workspace(gateway: &str, token: &str) -> Result<Self, ResolveError> {
-        let (channel, _) = crate::grpc::pod_channel(gateway, token, TIMEOUT)?;
-        Ok(Self { channel })
+        Ok(Self {
+            gateway: AgentEndpoint::for_workspace(gateway, token, TIMEOUT)?,
+        })
     }
 
     /// Say that `session` published the report at `path` (relative to the
@@ -65,9 +68,7 @@ impl PublishEndpoint {
         path: &str,
         title: Option<&str>,
     ) -> Result<(), PublishError> {
-        use ukai_proto::gateway::v1 as gw;
-        use ukai_proto::gateway::v1::workspace_reports_client::WorkspaceReportsClient;
-        let response = WorkspaceReportsClient::new(self.channel.clone())
+        let response = WorkspaceReportsClient::new(self.gateway.channel())
             .publish(gw::WorkspacePublishRequest {
                 session: session.to_owned(),
                 path: path.to_owned(),
@@ -234,25 +235,6 @@ impl ReportsEndpoint {
 /// is not one a gateway speaks.
 pub fn reports_base(url: &str) -> Option<String> {
     endpoint_base(url, REPORTS_PATH)
-}
-
-/// A gateway agent's HTTP endpoint next to its `/acp` at `url`: `suffix` in
-/// place of `/acp`.
-pub(crate) fn endpoint_base(url: &str, suffix: &str) -> Option<String> {
-    let (scheme, rest) = match url.split_once("://")? {
-        ("ws", rest) => ("http", rest),
-        ("wss", rest) => ("https", rest),
-        // A gateway URL is validated to be ws:// or wss://; an http one
-        // names the same endpoint.
-        ("http", rest) => ("http", rest),
-        ("https", rest) => ("https", rest),
-        _ => return None,
-    };
-    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
-    let rest = rest.trim_end_matches('/');
-    let rest = rest.strip_suffix("/acp").unwrap_or(rest);
-    let rest = rest.trim_end_matches('/');
-    (!rest.is_empty()).then(|| format!("{scheme}://{rest}{suffix}"))
 }
 
 /// What a status that is not 200 means: a workspace whose pod has gone is a

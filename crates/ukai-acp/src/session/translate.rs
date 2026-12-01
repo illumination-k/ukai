@@ -15,7 +15,7 @@ use super::{
 };
 
 /// What a relay, which passes the agent's messages on as they are, makes of
-/// them to measure turns ([`crate::metrics`]): the event of a
+/// them to measure turns (`ukai_relay::metrics`): the event of a
 /// `session/update` notification's params, as a client would hear it live.
 pub fn update_event(params: &serde_json::Value) -> Option<SessionEvent> {
     translate_params(params, false)

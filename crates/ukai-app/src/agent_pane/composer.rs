@@ -5,14 +5,15 @@ use std::time::Instant;
 
 use dioxus::html::HasFileData;
 use dioxus::prelude::*;
-use ukai_acp::checkout::CheckoutError;
-use ukai_acp::{Attachment, Checkout, Prompt};
+use ukai_acp::{Attachment, Prompt};
 use ukai_core::attachment::Attach;
 use ukai_core::composer::{self as suggest, Files, Suggestions};
 use ukai_core::keymap::{Action, Scope};
 use ukai_core::mention::{self, Mention};
 use ukai_core::recall::{self, Recall};
 use ukai_core::{PaneId, Queued, Sent, Status, Transcript, review, shell, slash, usage_label};
+use ukai_gateway_client::Checkout;
+use ukai_gateway_client::checkout::CheckoutError;
 
 use super::config::ConfigControls;
 use super::{Composer, Lease, Pending, stop_turn, use_lease, use_transcript};

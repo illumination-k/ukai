@@ -1,19 +1,17 @@
-//! The checkout an agent works in, as the user reaches it: its files, to
-//! mention one with `@`, running a command in it with `!`, and its changes,
-//! for the diff pane.
+//! The checkout an agent works in, read and run where it is: its files, to
+//! mention one with `@` ([`list_files`]), running a command in it with `!`
+//! ([`run`]), and its changes, for the diff pane ([`diff`]).
 //!
 //! ACP has none of these: a prompt can link a file, but the client has to
 //! know the files, nothing asks the agent's machine to run a command for the
-//! user, and the agent reports only the edits of its own tool calls. So a
-//! [`Checkout`] does them itself. A local agent's checkout is the project
-//! root, read and run here. A gateway agent's is in its pod: the relay there
-//! answers [`FILES_PATH`], [`RUN_PATH`], and [`DIFF_PATH`] with the same
-//! [`list_files`], [`run`], and [`diff`], and the gateway passes them on as
-//! `ukai.gateway.v1.Files` and `Commands` (gRPC-Web; see `crate::grpc`).
+//! user, and the agent reports only the edits of its own tool calls. So ukai
+//! does them itself: the app here for a local agent's project root, and the
+//! relay in a gateway agent's pod for its workspace, which the app reaches
+//! through the gateway (`ukai_gateway_client::checkout`).
 //!
 //! A file the user attaches is on the user's machine, which a pod cannot
-//! read, so it is uploaded there first ([`Checkout::upload`], the relay's
-//! [`UPLOAD_PATH`] and [`store_upload`]) and the prompt links the copy.
+//! read, so it is uploaded there first and kept with [`store_upload`]; the
+//! prompt links the copy.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,19 +19,10 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ukai_config::{AgentSpec, Source};
 use ukai_domain::checkout::{
     CheckoutDiff, CommandOutput, DiffBase, FileListing, MAX_FILES, MAX_OUTPUT, MAX_PATCH,
     RUN_TIMEOUT,
 };
-use ukai_domain::review::{AnnotateRequest, Review};
-use ukai_proto::gateway::v1 as gw;
-use ukai_proto::gateway::v1::commands_client::CommandsClient;
-use ukai_proto::gateway::v1::files_client::FilesClient;
-
-use crate::gateway::GatewayAgent;
-use crate::grpc::{self, Channel};
-use crate::{PaneWorkspace, ResolveError};
 
 /// Untracked files a diff shows at most.
 const MAX_UNTRACKED: usize = 200;
@@ -51,9 +40,6 @@ const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 /// How long a command's output is waited for once it exits: a process it
 /// left in the background can hold the output open for good.
 const DRAIN: Duration = Duration::from_secs(1);
-
-/// How long a listing may take through the gateway.
-const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Keep `bytes` as a file named as `name`'s last component, in a directory
 /// of its own under `dir` so that files of one name do not replace each
@@ -397,211 +383,6 @@ fn read_into(mut reader: std::io::PipeReader, tail: &Mutex<Tail>) {
                     break;
                 };
                 tail.lock().unwrap_or_else(|e| e.into_inner()).push(read);
-            }
-        }
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum CheckoutError {
-    #[error("cannot reach the gateway: {0}")]
-    Unreachable(String),
-    #[error("the agent's workspace is not running")]
-    NotRunning,
-    #[error("{0}")]
-    Failed(String),
-}
-
-impl From<tonic::Status> for CheckoutError {
-    fn from(status: tonic::Status) -> Self {
-        match grpc::Failure::from(status) {
-            grpc::Failure::Unreachable(why) => Self::Unreachable(why),
-            grpc::Failure::NotRunning => Self::NotRunning,
-            grpc::Failure::NotFound => Self::Failed("the gateway has no such agent".to_owned()),
-            grpc::Failure::Denied(why) | grpc::Failure::Failed(why) => Self::Failed(why),
-            grpc::Failure::TooMany => Self::Failed("too many requests".to_owned()),
-        }
-    }
-}
-
-/// Where a pane's agent works.
-#[derive(Debug, Clone)]
-pub enum Checkout {
-    /// The project root on this machine.
-    Local(PathBuf),
-    /// A gateway agent's workspace, in its pod.
-    Gateway(GatewayCheckout),
-}
-
-#[derive(Debug, Clone)]
-pub struct GatewayCheckout {
-    /// For listing: the agent's headers, and a timeout.
-    list: Channel,
-    /// For commands and diffs: a timeout past the relay's own.
-    run: Channel,
-    agent: String,
-    workspace: gw::Workspace,
-}
-
-impl Checkout {
-    /// The checkout of `spec` working in `root` (local) or in `workspace`
-    /// (gateway). `None` for a gateway URL that names no agent.
-    pub fn resolve(
-        spec: &AgentSpec,
-        lookup: impl Fn(Source, &str) -> Option<String> + Copy,
-        workspace: Option<&PaneWorkspace>,
-        root: &Path,
-    ) -> Result<Option<Self>, ResolveError> {
-        if !matches!(spec, AgentSpec::Gateway { .. }) {
-            return Ok(Some(Self::Local(root.to_owned())));
-        }
-        let Some(agent) = GatewayAgent::resolve(spec, lookup)? else {
-            return Ok(None);
-        };
-        Ok(Some(Self::Gateway(GatewayCheckout {
-            list: agent.channel(LIST_TIMEOUT)?,
-            run: agent.channel(RUN_TIMEOUT + LIST_TIMEOUT)?,
-            workspace: agent.gateway.workspace(workspace),
-            agent: agent.id,
-        })))
-    }
-
-    pub async fn files(&self) -> Result<FileListing, CheckoutError> {
-        match self {
-            Self::Local(root) => {
-                let root = root.clone();
-                tokio::task::spawn_blocking(move || list_files(&root))
-                    .await
-                    .map_err(|error| CheckoutError::Failed(error.to_string()))
-            }
-            Self::Gateway(gateway) => {
-                let request = gw::ListFilesRequest {
-                    agent: gateway.agent.clone(),
-                    workspace: Some(gateway.workspace.clone()),
-                };
-                let listing = FilesClient::new(gateway.list.clone())
-                    .list(request)
-                    .await?
-                    .into_inner();
-                Ok(listing.into())
-            }
-        }
-    }
-
-    pub async fn diff(&self, base: DiffBase) -> Result<CheckoutDiff, CheckoutError> {
-        match self {
-            Self::Local(root) => diff(root, base).await.map_err(CheckoutError::Failed),
-            Self::Gateway(gateway) => {
-                let request = gw::DiffRequest {
-                    agent: gateway.agent.clone(),
-                    workspace: Some(gateway.workspace.clone()),
-                    base: gw::DiffBase::from(base).into(),
-                };
-                // A few git commands, which a large checkout makes slow.
-                let diff = FilesClient::new(gateway.run.clone())
-                    .diff(request)
-                    .await
-                    .map_err(|status| match status.code() {
-                        // What the relay said of the checkout, word for word.
-                        tonic::Code::Aborted => CheckoutError::Failed(status.message().to_owned()),
-                        _ => status.into(),
-                    })?
-                    .into_inner();
-                Ok(diff.into())
-            }
-        }
-    }
-
-    /// Reply to an annotation of the agent's review, or resolve or reopen
-    /// it. Only a gateway workspace has a review to annotate.
-    pub async fn annotate(&self, request: AnnotateRequest) -> Result<Review, CheckoutError> {
-        let Self::Gateway(gateway) = self else {
-            return Err(CheckoutError::Failed(
-                "only a gateway agent's workspace keeps a review".to_owned(),
-            ));
-        };
-        let request = gw::AnnotateRequest {
-            agent: gateway.agent.clone(),
-            workspace: Some(gateway.workspace.clone()),
-            id: request.id,
-            reply: request.reply,
-            resolved: request.resolved,
-        };
-        let review = FilesClient::new(gateway.list.clone())
-            .annotate(request)
-            .await
-            .map_err(|status| match status.code() {
-                // Why the relay refused it, word for word.
-                tonic::Code::Aborted => CheckoutError::Failed(status.message().to_owned()),
-                _ => status.into(),
-            })?
-            .into_inner();
-        Ok(review.into())
-    }
-
-    /// Whether `other` is the same checkout, so switching the branch of one
-    /// switches the other's too.
-    pub fn same_as(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Local(one), Self::Local(other)) => one == other,
-            (Self::Gateway(one), Self::Gateway(other)) => {
-                one.agent == other.agent && one.workspace == other.workspace
-            }
-            _ => false,
-        }
-    }
-
-    /// Whether the agent works on another machine, where it cannot read
-    /// this one's files.
-    pub fn is_remote(&self) -> bool {
-        matches!(self, Self::Gateway(_))
-    }
-
-    /// Put a file the user attached where the agent can read it, and answer
-    /// its path there. Only a gateway workspace needs it: a local agent
-    /// reads the file where it is.
-    pub async fn upload(&self, name: &str, bytes: Vec<u8>) -> Result<String, CheckoutError> {
-        let Self::Gateway(gateway) = self else {
-            return Err(CheckoutError::Failed(
-                "a local agent reads the file where it is".to_owned(),
-            ));
-        };
-        let request = gw::UploadRequest {
-            agent: gateway.agent.clone(),
-            workspace: Some(gateway.workspace.clone()),
-            name: name.to_owned(),
-            content: bytes,
-        };
-        let uploaded = FilesClient::new(gateway.run.clone())
-            .upload(request)
-            .await
-            .map_err(|status| match status.code() {
-                // Why it was refused, word for word.
-                tonic::Code::Aborted | tonic::Code::InvalidArgument => {
-                    CheckoutError::Failed(status.message().to_owned())
-                }
-                _ => status.into(),
-            })?
-            .into_inner();
-        Ok(uploaded.path)
-    }
-
-    pub async fn run(&self, command: &str) -> Result<CommandOutput, CheckoutError> {
-        match self {
-            Self::Local(root) => run(root, command)
-                .await
-                .map_err(|error| CheckoutError::Failed(error.to_string())),
-            Self::Gateway(gateway) => {
-                let request = gw::RunCommandRequest {
-                    agent: gateway.agent.clone(),
-                    workspace: Some(gateway.workspace.clone()),
-                    command: command.to_owned(),
-                };
-                let output = CommandsClient::new(gateway.run.clone())
-                    .run(request)
-                    .await?
-                    .into_inner();
-                Ok(output.into())
             }
         }
     }

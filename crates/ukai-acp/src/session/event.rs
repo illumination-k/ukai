@@ -238,6 +238,31 @@ impl From<agent_client_protocol::schema::v1::Usage> for TokenUsage {
     }
 }
 
+/// What a turn took, as its metrics record it (`ukai_domain::metrics`).
+impl From<TokenUsage> for ukai_domain::metrics::Tokens {
+    fn from(usage: TokenUsage) -> Self {
+        Self {
+            total: usage.total,
+            input: usage.input,
+            output: usage.output,
+            thought: usage.thought,
+            cached_read: usage.cached_read,
+            cached_write: usage.cached_write,
+        }
+    }
+}
+
+impl From<&Usage> for ukai_domain::metrics::Context {
+    fn from(usage: &Usage) -> Self {
+        Self {
+            used: usage.used,
+            size: usage.size,
+            cost: usage.cost.as_ref().map(|cost| cost.amount),
+            currency: usage.cost.as_ref().map(|cost| cost.currency.clone()),
+        }
+    }
+}
+
 /// Cumulative cost of a session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cost {
