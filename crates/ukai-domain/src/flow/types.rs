@@ -110,7 +110,7 @@ pub struct Ordered {
     pub said: String,
 }
 
-/// A flow for [`start`] to run.
+/// A flow for `ukai_workspace::flows::start` to run.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StartRequest {
     /// What the run id starts with.

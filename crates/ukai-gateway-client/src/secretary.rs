@@ -1,10 +1,10 @@
 //! A secretary agent's view of the other workspaces (see "秘書" in
 //! `docs/design.md`): what a relay answers about its sessions at
-//! [`SESSIONS_PATH`], which the gateway reads, and [`SecretaryEndpoint`],
+//! [`SESSIONS_PATH`](ukai_domain::secretary::SESSIONS_PATH), which the gateway reads, and [`SecretaryEndpoint`],
 //! the secretary pod's client of the gateway's `WorkspaceSecretary`, and
 //! [`OverviewEndpoint`], the app's view of the same through `Agents`, for
-//! the secretary pane. [`marked`] is how a secretary's prompt reads in the
-//! session it goes to, and [`unmarked`] how the app tells it apart.
+//! the secretary pane. [`marked`](ukai_domain::secretary::marked) is how a secretary's prompt reads in the
+//! session it goes to, and [`unmarked`](ukai_domain::secretary::unmarked) how the app tells it apart.
 
 use std::time::Duration;
 

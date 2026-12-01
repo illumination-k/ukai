@@ -15,7 +15,7 @@
 //! relay serves from); nothing here decides it.
 //!
 //! A listing from the gateway also says which sessions published each report
-//! ([`Published`]), as `ukai-store` keeps it; the relay's MCP server publishes
+//! ([`Published`](ukai_domain::publication::Published)), as `ukai-store` keeps it; the relay's MCP server publishes
 //! them through [`PublishEndpoint`]. See "セッションのレポート" in
 //! `docs/design.md`.
 

@@ -36,7 +36,7 @@ pub(super) fn translate_params(
 /// What a client declares in `clientCapabilities._meta` to be told of the
 /// work an agent leaves running past its turn: the `asyncTasks` capability
 /// of the extension claude-agent-acp implements for JetBrains AIR. The agent
-/// then sends [`background_update`]'s updates.
+/// then sends `background_update`'s updates.
 pub fn background_capability() -> serde_json::Map<String, serde_json::Value> {
     let meta = serde_json::json!({
         "jetbrains": { "air": { "version": 1, "capabilities": ["asyncTasks"] } }
