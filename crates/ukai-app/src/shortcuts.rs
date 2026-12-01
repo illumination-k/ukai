@@ -114,7 +114,8 @@ pub fn on_keydown(app: AppSignals, shortcuts: &Shortcuts, event: &KeyboardEvent)
     }
 }
 
-fn perform(app: AppSignals, action: Action) {
+/// Run `action`: from its keys, the palette, or a button that does the same.
+pub fn perform(app: AppSignals, action: Action) {
     let mut layout = app.layout;
     let mut palette = app.palette;
     let focused = layout.peek().focused();

@@ -26,7 +26,7 @@ use crate::agent_pane::{agent_idle, ask, use_review};
 use crate::diff_view::{AnnotationCard, DiffLines, LineNote, NoteActions};
 use crate::follow::poll;
 use crate::icons::{Icon, Svg};
-use crate::layout::show_content;
+use crate::layout::open;
 use crate::markdown::Markdown;
 use crate::projects::{AppSignals, at_place};
 
@@ -37,17 +37,16 @@ const RELOAD: Duration = Duration::from_secs(10);
 const MAX_FILE_LINES: usize = 3000;
 
 /// Show the changes of `place` in `project`: focus the pane already showing
-/// them, else open one where [`launch_target`] puts it.
+/// them, else open one.
 pub fn open_diff(app: AppSignals, project: &ProjectId, place: &ReportSource) {
-    show_content(
+    open(
         app,
         PaneContent::Diff {
             project: project.clone(),
             place: place.clone(),
         },
+        ukai_core::Placement::Reuse,
     );
-    let mut projects = app.projects;
-    projects.write().select(project);
 }
 
 /// Whether a diff pane shows the changes of `place` in `project`.

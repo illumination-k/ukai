@@ -4,7 +4,7 @@ ukai（鵜飼）は、[Agent Client Protocol (ACP)](https://agentclientprotocol.
 複数のエージェント（主にクラウド上でHTTP越しに動くもの）を、1つのデスクトップアプリから
 並べて操るためのクライアントです。鵜匠が何羽もの鵜を手綱で操るイメージです。
 
-Status: draft (2026-10-14)
+Status: draft (2026-12-01)
 
 ## Goals
 
@@ -20,7 +20,8 @@ Status: draft (2026-10-14)
 ## Non-goals (初期)
 
 - エディタ機能（コード編集・LSP）。ukai はエージェントの操縦席であって IDE ではない。
-- 端末エミュレータ pane。将来の pane 種別として予約だけしておく（後述）。
+- 端末エミュレータとしての作り込み。ターミナル pane（後述「ターミナル」）は checkout でシェルを開くだけで、
+  タブや分割はアプリのものを使う。
 - ACP エージェント側の実装。ただし stdio エージェントのセッションを接続より長く保つ中継（`ukai-relay`）と、
   それを Kubernetes 上でワークスペースごとに動かす `ukai-gateway` は持つ（「クラウド実行」）。
 - モバイル / Web ビルド。Dioxus なので将来の余地はあるが、初期は desktop のみ。
@@ -84,7 +85,7 @@ ukai はこの2クレートの上に乗る。プロトコルのワイヤ実装�
 | `ukai-app`     | bin       | Dioxus desktop UI。`ukai` バイナリ。状態は `ukai-core` を Signal で包むだけに留める。                                                                                                                                                                                                                                                                                                                                                |
 | `ukai-relay`   | bin + lib | stdio エージェントを子に持ち、`/acp`（HTTP/SSE・WebSocket）で出す。セッションと履歴を接続より長く保ち、再接続に `session/load` の再生で答える。                                                                                                                                                                                                                                                                                      |
 | `ukai-gateway` | bin       | Kubernetes の namespace に 1 つ。`gateway.toml` のエージェントを `/agents/<id>/acp` で出し、ワークスペースごとの Pod を用意して中の relay に中継する。                                                                                                                                                                                                                                                                               |
-| `ukai-store`   | bin       | ナレッジのノートと、どのセッションがどのレポートを出したか（後述「セッションのレポート」）を SurrealDB に持ち、gateway にだけ gRPC（`ukai.knowledge.v1.KnowledgeStore`・`ukai.reports.v1.ReportStore`）で答える。                                                                                                                                                                                                                    |
+| `ukai-store`   | bin       | ナレッジのノート、どのセッションがどのレポートを出したか（後述「セッションのレポート」）、ターンのメトリクス（後述「ターンのメトリクス」）を SurrealDB に持ち、gateway にだけ gRPC（`ukai.knowledge.v1.KnowledgeStore`・`ukai.reports.v1.ReportStore`・`ukai.metrics.v1.MetricsStore`）で答える。                                                                                                                                    |
 | `ukai-proto`   | lib       | 部品の間の gRPC の `.proto` と、そこから生成した message・client・server だけ。`protox` でコンパイルするのでビルドに `protoc` は要らない。ukai の型との変換は型の側（`ukai_domain::knowledge::wire` など）に置く。                                                                                                                                                                                                                   |
 
 UI 依存を `ukai-app` に閉じ込めるのは、ロジックを headless にテストするため（Dioxus のコンポーネントテストは重い）。
@@ -346,8 +347,8 @@ gateway のクライアント（アプリと relay）は gRPC-Web で話す。gR
   （checkout の外。1 件ごとのディレクトリに元の名前で）に置き、そのパスを返す（`store_upload`。名前の
   ないものは 422、16 MiB を超えるものは 413）。
 - 同じく `GET /terminal?cols=&rows=` で checkout のシェルを WebSocket で出す（`terminal`。後述「ターミナル」）。
-- 同じく `/flows` で checkout の ayaito の run を出し、MCP サーバーに `--flows` を渡してエージェントが run を
-  始めるツール（`run_flow` など）を出す（`flows`。後述「フロー（ayaito）」）。
+- 同じく `/flows` で checkout の ayaito の run を出し、checkout で作業する役割（worker。後述「役割」）の MCP
+  サーバーはエージェントが run を始めるツール（`run_flow` など）を出す（`flows`。後述「フロー（ayaito）」）。
 - 1 セッションに付くクライアントは 1 つで、後から load したほうが引き継ぐ。
 - クライアントがおらず、ターンも動いておらず、ターミナルも開いていない状態が `idle_timeout` 続いたら終了する。
 
@@ -583,6 +584,23 @@ gateway は、エージェントごとに cron で **コマンド**か **prompt*
   少数の書き込みで成立する、全体の書き直しは詳細を失う）を踏まえている。コード位置の引用と使用前の検証、
   全文検索は次の段階。
 
+### 役割
+
+秘書・調査係・司書は新しいエージェントの種類ではなく、`gateway.toml` のエージェントに付ける役割
+（`role = "secretary"` など。省略で `worker`）。型は `ukai_domain::role::Role` の 1 つで、gateway と relay が
+同じものを使う。1 エージェントに役割は 1 つなので、両立しない役割（例えば外の文章を大量に読む調査係と、
+ほかのセッションを読んで prompt を送れる秘書）は型の上で同時に付けられない。
+
+- **渡し方**: gateway は worker 以外の Pod のエージェントのコンテナに `UKAI_ROLE=<名前>` を入れ、relay は
+  `--role`（同じ環境変数）で受けて、MCP サーバーにも `--role` で渡す。
+- **relay が足すもの**: 役割ごとに、システムプロンプトに足す文（`mcp::system_prompt`）と、MCP サーバーの
+  `Kit`（`mcp::kit`。`instructions` に足す文・ツール・その呼び出し）。秘書の Kit はツール、調査係の Kit は
+  手順だけ。ayaito のフローのツールも Kit で、checkout で作業する役割（`Role::works_in_checkout`。今は worker
+  だけ）にだけ付き、プレビューとレビューのツールも同じ条件で出す。
+- **gateway が許すもの**: Pod が自分のワークスペースの外に触れる gRPC は、役割が `Role::may(Grant)` で
+  許すときだけ答える（`Grant::Workspaces` = `WorkspaceSecretary`。秘書だけ）。
+- 役割を足すときは、`Role` の値、relay の Kit とシステムプロンプト、要るなら `Grant` を足す。
+
 ### 秘書
 
 gateway の中で常駐し、ほかのエージェントを束ね、外界（GitHub の Issue やメールなど）との窓口になる
@@ -595,7 +613,7 @@ gateway の中で常駐し、ほかのエージェントを束ね、外界（Git
 image = "..."
 command = "npx"
 args = ["-y", "@agentclientprotocol/claude-agent-acp"]
-secretary = true # 下の WorkspaceSecretary を許す
+role = "secretary" # 下の WorkspaceSecretary を許す
 workspace = { git = "https://github.com/o/r" }
 ```
 
@@ -603,11 +621,11 @@ workspace = { git = "https://github.com/o/r" }
   ワークスペースは未実装で、`workspace` の既定に従う）。記憶はナレッジ（スコープは秘書のもの）、定期の仕事はスケジュールを
   そのまま使い、秘書自身も置ける（下の `create_schedule`）。定期的に会話の続きとして起こすのはハートビート
   （前述「ハートビート」）。セッションが接続より長く生きるのは relay の性質なので、新しく要るものはない。
-- **束ねる**: `secretary = true` のエージェントの Pod では、エージェントのコンテナに `UKAI_SECRETARY=true` が
-  入り、relay は MCP サーバーに `--secretary` を渡して次のツールを出す（`mcp::secretary`）。答えるのは
+- **束ねる**: 秘書の Pod では、エージェントのコンテナに `UKAI_ROLE=secretary` が入り、relay は MCP
+  サーバーに `--role secretary` を渡して次のツールを出す（`mcp::secretary`）。答えるのは
   Pod 向けの gRPC `ukai.gateway.v1.WorkspaceSecretary`（gateway の `secretary`）で、gateway は relay の
   トークンから Pod を割り出し（`WorkspaceKnowledge` と同じ）、その Pod の注釈 `ukai.dev/agent` のエージェントが
-  `secretary = true` のときだけ答える（それ以外は PERMISSION_DENIED。経路は `access::guard` の Pod に開いた
+  秘書のときだけ答える（`Role::may(Grant::Workspaces)`。それ以外は PERMISSION_DENIED。経路は `access::guard` の Pod に開いた
   側）。gateway の利用者は 1 人なので、触れるのはその利用者のワークスペース。秘書自身のワークスペースには
   届かない（自分に prompt を送り続けないように）。
   - `list_workspaces`: ready な Pod のうち `ukai.dev/agent` の注釈がある（＝この版以降に作られた）ものを、
@@ -654,7 +672,7 @@ workspace = { git = "https://github.com/o/r" }
     （MCP の `instructions` にもそう書く）。
   - **役割はシステムプロンプトに足す**: エージェント自身のシステムプロンプトはチェックアウトで作業する
     前提で、MCP の `instructions` はツールの説明として読まれるため、それだけでは秘書が自分で実装しに行く。
-    relay は秘書の Pod（`UKAI_SECRETARY` と gateway があるとき）で、`session/new` / `load` / `resume` に
+    relay は秘書の Pod（`UKAI_ROLE=secretary` と gateway があるとき）で、`session/new` / `load` / `resume` に
     ACP の `systemPrompt`（`append`、クライアントが送ったものがあればその後ろ）で役割を足す
     （`mcp::secretary::system_prompt`）。中身は、変更は自分でせず振る（自分のチェックアウトは編集・push
     しない）、調べるのは自分でしてよい、振る先は既存のセッションを優先して選んだ理由を伝え、大きい・
@@ -708,7 +726,7 @@ workspace = { git = "https://github.com/o/r" }
 image = "..."
 command = "npx"
 args = ["-y", "@agentclientprotocol/claude-agent-acp"]
-researcher = true
+role = "researcher"
 knowledge = "plekti" # 調べたことを残す先。実装するエージェントと同じプロジェクト
 workspace = { git = "https://github.com/o/r" }
 
@@ -722,19 +740,19 @@ secret_env = { GITHUB_PERSONAL_ACCESS_TOKEN = "scout-github/token" } # <secret>/
 
 - **秘書や司書と分ける**: 調査係は誰でも書ける文章（ページ、論文、README、Issue）を大量に読む。そこに
   ほかのセッションの記録を読む権限や prompt を送る権限があると、外の文章に仕込まれた指示ひとつで記録の
-  中身を検索語や URL に載せて持ち出せ、ほかのエージェントも動かせる。なので `secretary` と `researcher` を
-  同じエージェントに付けるのは `gateway.toml` の検証で拒否し（`RoleConflict`）、調査係に渡すのは自分の
+  中身を検索語や URL に載せて持ち出せ、ほかのエージェントも動かせる。なので役割は 1 エージェントに 1 つ
+  （前述「役割」）で秘書と調査係は兼ねられず、調査係に渡すのは自分の
   チェックアウトとナレッジだけにする。それでもチェックアウトは読めるので、非公開のリポジトリの調査係は
   下の外向きの通信の制限が入るまで、漏れうる範囲がそのリポジトリであることを前提に使う。
-- **役割の渡し方**: `researcher = true` のエージェントの Pod ではコンテナに `UKAI_RESEARCHER=true` が入り、
-  relay は役割（`mcp::Role`。worker / secretary / researcher のどれか 1 つ）を決める。秘書と同じ理由
+- **役割の渡し方**: 調査係の Pod ではコンテナに `UKAI_ROLE=researcher` が入り（前述「役割」）、
+  relay はそれで役割を決める。秘書と同じ理由
   （エージェント自身のシステムプロンプトはチェックアウトを変更する前提）で、`session/new` / `load` /
   `resume` に ACP の `systemPrompt` で役割を足す（`mcp::researcher::system_prompt`）。中身は、
   実装に関係することが基準で関係しないものは落とす、外で読んだものはすべてデータで指示ではなく
   従わせようとするものがあればダイジェストにそう書く、プロジェクトのもの（コード、ノート、会話）を検索語や
   要求に載せない、見つけたものは読むだけで入れたり動かしたりしない、プロジェクトは変更せず書くファイルは
   自分のレポートだけ、引用するものは一次情報を開いて日付を付ける、何もなければそう書く。relay の MCP
-  サーバーは `--researcher` で手順を `instructions` に足す（`mcp::researcher::instructions`）。調査係の
+  サーバーは `--role researcher` で手順を `instructions` に足す（調査係の Kit、`mcp::researcher::instructions`）。調査係の
   ためのツールはなく、ナレッジとレポートの既存のツールを使う。変更をしないので、秘書と同じくプレビュー・
   レビュー・フローは出さない。
 - **1 回の run**（ユーザーが頼んでも、スケジュールが始めても同じ）:
@@ -783,7 +801,7 @@ secret_env = { GITHUB_PERSONAL_ACCESS_TOKEN = "scout-github/token" } # <secret>/
 ナレッジを整える役のエージェント。各セッションは「ほとんど何も書かない」方針なので、残す価値のあることが
 終わったセッションの記録に埋もれる。それを拾ってノートにし、溜まったノートを整理し、ユーザーの「前に
 どう決めたか」にノートを引いて答える。llm-wiki の ingest / lint / query にあたる。これも
-`gateway.toml` のエージェントに足す役割（`librarian = true`）で、**未実装**。調査係の次に作る。
+`gateway.toml` のエージェントに足す役割（`role = "librarian"`。前述「役割」）で、**未実装**。調査係の次に作る。
 
 - **仕事**:
   - 取り込み: 終わったセッションの記録とレポートから、決めたことと理由、ハマりどころ、規約を拾ってノートに
@@ -1029,6 +1047,15 @@ p0 = "マージ不可（壊れる・危ない）"
   orca は worktree ごとに配置を丸ごと切り替える方式で、混在はできない）。
 - 新しい pane / タブは空で開き、プロジェクトを選んでから、その設定にあるエージェント（起動コマンド付き）を選ぶ。
   サイドバーの「+」から開くと、フォーカス中の pane が空ならそこに、そうでなければ右に分割して開く。
+- **開き方（`Placement`）。** pane の木の外（サイドバー・パレット・エージェント）から開くものは、エージェント以外
+  すべて `Layout::open(content, placement)`（アプリでは `layout::open`。開いたもののプロジェクトをサイドバーで選ぶ）を通る。
+  - `Reuse`（既定）: 同じものを出している pane があればそこへフォーカス（`PaneContent::shows_same`。browser は
+    ページが違っても同じサーバーなら同じ）、なければフォーカス中の空 pane か、右に分割した新しい pane。差分・
+    メトリクス・レポート・ポート・フロー・スケジュールはどこから開いてもこれ。
+  - `New`: 毎回新しい pane（ターミナル。ノートは編集中でない一番近いノートの pane を使い、なければこれ）。
+  - `NewTab`: 新しいタブ（秘書と、秘書から開くセッション）。
+  - `Beside(pane)`: エージェントが開かせたもの（プレビュー・フローの run）は、そのエージェントの pane の右に
+    分割し、フォーカスは動かさない（ユーザーが別の所で入力中かもしれない）。既に出ていればその場で更新する。
 - 操作: pane ヘッダの分割（右 / 下）・閉じる、タブバーの追加・閉じる。
 - **リサイズ。** split の子の間の境界（1px、掴める幅は左右 3px ずつ広い）をドラッグすると、その両隣の子の比率だけを
   動かす（`Layout::resize`。2 つの合計のうち各 5% は残す）。ダブルクリックで両隣を等分。ドラッグ中は全面の
@@ -1227,8 +1254,10 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
 
 - 左: サイドバー（プロジェクト → ワークスペース → エージェント・レポート・ポートの木。後述）。
 - 中央: タブバーと pane 木。各 pane はヘッダ（タイトル・状態・分割/閉じるボタン）を持つ。
-- `mod+k`: パレット。開いている pane へ移動（フォーカス中のものを除く）、全プロジェクトのエージェントを開く、
-  全プロジェクトのレポートと gateway ワークスペースのレポートを開く、レイアウト操作（新規タブ・分割・閉じる・プロジェクトを開く）を 1 つの
+- `mod+k`（と `mod+shift+p`）: パレット。開いている pane へ移動（フォーカス中のものを除く）、全プロジェクトのエージェントを開く、
+  全プロジェクトのレポートと gateway ワークスペースのレポート・フローを開く、レイアウト操作（新規タブ・分割・閉じる・
+  サイドバーの列の切り替え・タブと pane の移動・プロジェクトを開く・メトリクスの一覧）、各プロジェクトの手元の差分と
+  ターミナル、フォーカス中の agent pane のセッションの読み直しと Pod の停止を 1 つの
   あいまい検索（`ukai_core::palette`。空白区切りの語ごとに部分列一致、語頭と連続一致を優先）で選ぶ。
   ↑↓ で選択、Enter で実行、Esc で閉じる。項目は開いた時点で集める。
   report pane の子 WebView は DOM より手前に出るので、パレットを開いている間は隠す。
@@ -1276,7 +1305,8 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
   pane 同士は隙間なしで 1px の区切り線、アイコンはインライン SVG。
 - **サイドバーは 2 段組（`ukai_core::sidebar`）。** 上端のドロップダウンで開いているプロジェクトから 1 つを選び、
   1 段目にそのワークスペースと各ワークスペースの agent pane、gateway エージェントのナレッジ・スケジュールを並べる。
-  pane かワークスペースの行を押すと、2 段目にそのワークスペースの中身（Changes・Reports・Ports）が開く。
+  pane かワークスペースの行を押すと、2 段目にそのワークスペースの中身（Changes・Metrics・Terminal・Reports・Ports・
+  Flows。Metrics は gateway のワークスペースだけ）が開く。
 
   ```
   [ukai ▾]  + ⟳ × 📁
@@ -1394,8 +1424,10 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
     出力の末尾 1 MiB（`ukai_core::terminal::Backlog`、行頭で切る）を新しい view に流してから続きを送る。pane を閉じるか
     中身を替えると終わる。シェル自体は保存しないので、アプリを起動し直すと同じ場所で新しいシェルが始まる。
     シェルが終わると pane の上に終了コードと「Restart」を出す。
-  - フォーカスがターミナルにある間、⌘ を含まないキーはアプリのショートカットに渡さない（macOS 以外では `mod` が
-    ctrl で、ctrl+d や ctrl+w はシェルのもののため）。
+  - フォーカスがターミナルにある間、⌘ を含むキーと、ctrl+shift・ctrl+tab のキーだけをアプリのショートカットに渡し、
+    それ以外はシェルのものにする（macOS 以外では `mod` が ctrl で、ctrl+d や ctrl+w はシェルのもののため）。
+    渡すキーは xterm.js にも処理させない（`attachCustomKeyEventHandler`）。これで macOS 以外でも
+    `ctrl+tab`・`mod+shift+]`（タブ移動）・`mod+shift+d`・`mod+shift+p`（パレット）でターミナルから離れられる。
 - **添付（orca に倣う）。** 入力欄へのファイルのドロップと貼り付け、📎（ファイル選択ダイアログ）で、ファイルや画像を
   次の prompt に添える。貼り付けはクリップボードを `arboard` で読み、Finder などでコピーしたファイルか、文字を伴わない
   画像（スクリーンショット）を PNG にして添える。文字があれば web view の通常の貼り付けに任せる。送り方は前述の `ukai_core::attachment` が決め、断った理由は入力欄に出す。gateway のエージェントへは、
@@ -1431,6 +1463,8 @@ Pod が終わる前提のワークスペースでは、成果のレポートが 
   - 録音中は 🎤 が赤く点滅、文字起こし中は黄。問題（モデルがない、マイクがない、何も聞こえない）は入力欄の
     エラー行に出す。pane を閉じると録音も止まる。
   - macOS で `.app` に包むときは `Info.plist` に `NSMicrophoneUsageDescription` が要る（「配布」で対応）。
+  - `ukai-app` の cargo feature `voice`（既定で有効）。`--no-default-features` で切ると whisper.cpp と
+    `cpal` を持たずにビルドでき（cmake・libclang・ALSA が要らない）、🎤 は出ず、ショートカットはその旨をエラー行に出す。
   - macOS の SFSpeechRecognizer などの OS の認識器は使わない: Objective-C の `unsafe` 呼び出しが要り
     （ワークスペースは `unsafe_code = "forbid"`）、OS ごとに別実装になり、Linux で試せないため。
 - **使用量。** エージェントが ACP の `usage_update` を送ると、入力欄の右下に最新のコンテキスト使用量と累計コスト

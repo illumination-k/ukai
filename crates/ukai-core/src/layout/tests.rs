@@ -633,3 +633,81 @@ fn check_frames(root: &Node) -> Result<(), TestCaseError> {
     prop_assert!((area - 1.0).abs() < 1e-6, "panes cover {area} of the area");
     Ok(())
 }
+
+fn diff(project: &str) -> PaneContent {
+    PaneContent::Diff {
+        project: ProjectId(project.into()),
+        place: ReportSource::Project,
+    }
+}
+
+fn browser(port: u16, path: &str) -> PaneContent {
+    PaneContent::Browser {
+        project: ProjectId("p".into()),
+        port,
+        path: path.to_owned(),
+        source: ReportSource::Project,
+    }
+}
+
+#[test]
+fn opening_fills_the_focused_empty_pane() {
+    let mut layout = Layout::default();
+    let pane = layout.open(diff("p"), Placement::Reuse);
+    assert_eq!(pane, Some(0));
+    assert_eq!(layout.content(0), Some(&diff("p")));
+}
+
+#[test]
+fn reuse_focuses_the_pane_already_showing_it() {
+    let mut layout = Layout::default();
+    layout.open(diff("p"), Placement::Reuse);
+    let other = layout.open(diff("q"), Placement::Reuse);
+    assert_eq!(other, Some(1));
+    assert_eq!(layout.open(diff("p"), Placement::Reuse), Some(0));
+    assert_eq!(layout.focused(), 0);
+    assert_eq!(layout.contents().count(), 2);
+}
+
+#[test]
+fn new_opens_another_pane_even_when_one_shows_it() {
+    let mut layout = Layout::default();
+    layout.open(diff("p"), Placement::New);
+    assert_eq!(layout.open(diff("p"), Placement::New), Some(1));
+    assert_eq!(layout.focused(), 1);
+}
+
+#[test]
+fn new_tab_opens_a_tab() {
+    let mut layout = Layout::default();
+    layout.open(diff("p"), Placement::Reuse);
+    let pane = layout.open(diff("q"), Placement::NewTab);
+    assert_eq!(layout.tabs().len(), 2);
+    assert_eq!(pane.map(|pane| layout.focused() == pane), Some(true));
+}
+
+#[test]
+fn beside_keeps_the_focus_and_updates_a_pane_in_place() {
+    let mut layout = Layout::default();
+    layout.open(diff("p"), Placement::Reuse);
+    let other = layout.split(0, H);
+    assert_eq!(layout.focused(), 1);
+    let shown = layout.open(browser(5173, "/"), Placement::Beside(0));
+    assert_eq!(layout.focused(), 1);
+    assert_eq!(layout.contents().count(), 3);
+    // The same server on another page goes to the same pane.
+    let again = layout.open(browser(5173, "/docs"), Placement::Beside(0));
+    assert_eq!(again, shown);
+    assert_eq!(layout.focused(), other.unwrap_or_default());
+    assert_eq!(
+        again.and_then(|pane| layout.content(pane)),
+        Some(&browser(5173, "/docs"))
+    );
+}
+
+#[test]
+fn a_browser_on_another_page_shows_the_same_server() {
+    assert!(browser(5173, "/").shows_same(&browser(5173, "/docs")));
+    assert!(!browser(5173, "/").shows_same(&browser(3000, "/")));
+    assert!(!diff("p").shows_same(&diff("q")));
+}

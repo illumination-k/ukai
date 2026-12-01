@@ -23,6 +23,24 @@ use node::normalize_in_place;
 
 pub type PaneId = u64;
 
+/// Where [`Layout::open`] shows what is opened from outside the pane tree
+/// (the sidebar, the palette, an agent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// Focus the pane already showing it (see [`PaneContent::shows_same`]),
+    /// as it is, else as [`Placement::New`]. What most things open with.
+    Reuse,
+    /// The focused pane when it is empty, else a new pane split to its right;
+    /// focused. For what is opened afresh each time, like a terminal.
+    New,
+    /// A new tab of its own, focused.
+    NewTab,
+    /// A new pane split to the right of this one, leaving the focus where it
+    /// is: for what an agent opens while the user may be typing elsewhere.
+    /// A pane already showing it is updated in place instead.
+    Beside(PaneId),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
@@ -349,6 +367,43 @@ impl Layout {
         normalize_in_place(root);
         self.focus(pane);
         true
+    }
+
+    /// Show `content` where `placement` puts it, and say in which pane;
+    /// `None` only when no pane could be made (an anchor that is gone).
+    pub fn open(&mut self, content: PaneContent, placement: Placement) -> Option<PaneId> {
+        let shown = self
+            .contents()
+            .find_map(|(pane, open)| open.shows_same(&content).then_some(pane));
+        let pane = match (placement, shown) {
+            (Placement::Reuse, Some(pane)) => {
+                self.focus(pane);
+                return Some(pane);
+            }
+            (Placement::Beside(_), Some(pane)) => {
+                self.set_content(pane, content);
+                return Some(pane);
+            }
+            (Placement::Beside(anchor), None) => {
+                let focused = self.focused;
+                let pane = self.split(anchor, Direction::Horizontal)?;
+                self.set_content(pane, content);
+                self.focus(focused);
+                return Some(pane);
+            }
+            (Placement::NewTab, _) => self.new_tab(),
+            (Placement::Reuse | Placement::New, _) => {
+                let focused = self.focused;
+                if self.content(focused) == Some(&PaneContent::Empty) {
+                    focused
+                } else {
+                    self.split(focused, Direction::Horizontal)?
+                }
+            }
+        };
+        self.set_content(pane, content);
+        self.focus(pane);
+        Some(pane)
     }
 
     pub fn set_content(&mut self, pane: PaneId, content: PaneContent) {

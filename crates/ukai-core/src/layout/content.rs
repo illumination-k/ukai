@@ -139,6 +139,29 @@ impl ReportSource {
 }
 
 impl PaneContent {
+    /// Whether a pane showing `self` already shows `other`, so opening
+    /// `other` can go there instead of to a new pane: the same thing, where
+    /// a browser is the same server whatever page it is on.
+    pub fn shows_same(&self, other: &PaneContent) -> bool {
+        match (self, other) {
+            (
+                PaneContent::Browser {
+                    project,
+                    port,
+                    source,
+                    ..
+                },
+                PaneContent::Browser {
+                    project: other_project,
+                    port: other_port,
+                    source: other_source,
+                    ..
+                },
+            ) => project == other_project && port == other_port && source == other_source,
+            _ => self == other,
+        }
+    }
+
     pub fn project(&self) -> Option<&ProjectId> {
         match self {
             PaneContent::Empty | PaneContent::MetricsOverview => None,

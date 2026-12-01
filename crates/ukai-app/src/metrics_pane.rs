@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use dioxus::prelude::*;
 use ukai_acp::metrics::MetricsReader;
+use ukai_core::Placement;
 use ukai_core::metrics::{age_label, count_label, duration_label, percent};
 use ukai_core::{PaneContent, ProjectId, ReportSource};
 use ukai_domain::flow::money;
@@ -24,7 +25,7 @@ use ukai_domain::metrics::{
 
 use crate::follow::poll;
 use crate::icons::{Icon, Svg};
-use crate::layout::show_content;
+use crate::layout::open;
 use crate::projects::{AppSignals, at_place};
 
 /// How often an open metrics pane reads the turns again.
@@ -67,17 +68,16 @@ impl Period {
 }
 
 /// Show the turns of `place` in `project`: focus the pane already showing
-/// them, else open one where [`launch_target`] puts it.
+/// them, else open one.
 pub fn open_metrics(app: AppSignals, project: &ProjectId, place: &ReportSource) {
-    show_content(
+    open(
         app,
         PaneContent::Metrics {
             project: project.clone(),
             place: place.clone(),
         },
+        Placement::Reuse,
     );
-    let mut projects = app.projects;
-    projects.write().select(project);
 }
 
 /// Whether a metrics pane shows the turns of `place` in `project`.
@@ -103,9 +103,9 @@ fn reader_at(
 }
 
 /// Show the turns of every gateway the open projects declare: focus the
-/// pane already showing them, else open one where [`launch_target`] puts it.
+/// pane already showing them, else open one.
 pub fn open_overview(app: AppSignals) {
-    show_content(app, PaneContent::MetricsOverview);
+    open(app, PaneContent::MetricsOverview, Placement::Reuse);
 }
 
 /// Whether a pane shows the turns of every gateway.

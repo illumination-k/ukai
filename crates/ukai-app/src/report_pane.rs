@@ -39,7 +39,7 @@ use ukai_domain::report::{self, CONFINED_CSP, IMAGE_VIEW_QUERY, ReportFile, Repo
 use crate::child_view::{ChildView, use_child_view};
 use crate::follow::{self, Workspace};
 use crate::icons::{Icon, Svg};
-use crate::layout::{close_pane, launch_target, open_report};
+use crate::layout::{close_pane, open_in, open_report};
 use crate::projects::{AppSignals, project_context};
 use crate::remote_reports::{self, Listing};
 use crate::schedules::{local_now, when_unix};
@@ -594,7 +594,7 @@ pub fn project_relative(root: &Path, path: &Path) -> Option<PathBuf> {
 }
 
 /// Ask for an HTML file or image in `project` and show it in `pane`, or
-/// where [`launch_target`] puts it. A file outside the project opens to an
+/// where [`open_report`] puts it. A file outside the project opens to an
 /// error in the pane rather than being served.
 pub fn pick_report(app: AppSignals, pane: Option<PaneId>, project: ProjectId) {
     let Some(root) = app.projects.peek().get(&project).map(|p| p.root.clone()) else {
@@ -611,8 +611,17 @@ pub fn pick_report(app: AppSignals, pane: Option<PaneId>, project: ProjectId) {
             return;
         };
         let path = project_relative(&root, file.path()).unwrap_or_else(|| file.path().to_owned());
-        if let Some(pane) = pane.or_else(|| launch_target(app)) {
-            open_report(app, pane, &project, path, ReportSource::Project);
+        match pane {
+            Some(pane) => open_in(
+                app,
+                pane,
+                PaneContent::Report {
+                    project,
+                    path,
+                    source: ReportSource::Project,
+                },
+            ),
+            None => open_report(app, &project, path, ReportSource::Project),
         }
     });
 }
@@ -866,12 +875,7 @@ fn ReportRow(
             style: "--depth: {depth}",
             title: "{hint}",
             onclick: move |_| {
-                if let Some(pane) = shown {
-                    let mut layout = app.layout;
-                    layout.write().focus(pane);
-                } else if let Some(pane) = launch_target(app) {
-                    open_report(app, pane, &project, path.clone(), source.clone());
-                }
+                open_report(app, &project, path.clone(), source.clone());
             },
             span { class: "row-icon",
                 Svg { icon: Icon::Document, size: 12 }

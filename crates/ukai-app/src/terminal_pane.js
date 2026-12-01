@@ -30,6 +30,10 @@ const term = new Xterm({
 const fit = new Fit();
 term.loadAddon(fit);
 term.open(host);
+// Keys the app takes from a focused terminal (terminal_pane.rs says which);
+// xterm leaves them alone so the shell never sees them.
+const appKey = (e) => e.metaKey || (e.ctrlKey && (e.shiftKey || e.key === "Tab"));
+term.attachCustomKeyEventHandler((e) => !appKey(e));
 const refit = () => {
   if (host.offsetWidth > 0 && host.offsetHeight > 0) {
     try {

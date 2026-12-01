@@ -21,11 +21,12 @@ use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use tokio::sync::mpsc;
 use ukai_acp::terminal::{Terminal, TerminalEvent, TerminalPlace};
+use ukai_core::Placement;
 use ukai_core::terminal::Backlog;
 use ukai_core::{Layout, PaneContent, PaneId, ProjectId, ReportSource};
 use ukai_domain::terminal::Size;
 
-use crate::layout::launch_target;
+use crate::layout::{open, open_in};
 use crate::projects::{AppSignals, at_place};
 
 const SCRIPT: &str = include_str!("terminal_pane.js");
@@ -71,28 +72,22 @@ fn lock(screen: &Mutex<Screen>) -> std::sync::MutexGuard<'_, Screen> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Open a terminal in `place` of `project` where [`launch_target`] puts it.
-/// Each call opens another: a workspace can have many shells.
-pub fn open_terminal(app: AppSignals, project: &ProjectId, place: &ReportSource) {
-    if let Some(pane) = launch_target(app) {
-        open_terminal_in(app, pane, project, place);
+fn terminal(project: &ProjectId, place: &ReportSource) -> PaneContent {
+    PaneContent::Terminal {
+        project: project.clone(),
+        place: place.clone(),
     }
+}
+
+/// Open a terminal in `place` of `project`. Each call opens another
+/// ([`Placement::New`]): a workspace can have many shells.
+pub fn open_terminal(app: AppSignals, project: &ProjectId, place: &ReportSource) {
+    open(app, terminal(project, place), Placement::New);
 }
 
 /// Show a terminal in `place` of `project` in `pane`.
 pub fn open_terminal_in(app: AppSignals, pane: PaneId, project: &ProjectId, place: &ReportSource) {
-    let mut layout = app.layout;
-    let mut layout = layout.write();
-    layout.set_content(
-        pane,
-        PaneContent::Terminal {
-            project: project.clone(),
-            place: place.clone(),
-        },
-    );
-    layout.focus(pane);
-    let mut projects = app.projects;
-    projects.write().select(project);
+    open_in(app, pane, terminal(project, place));
 }
 
 /// Where `place` of `project` runs a shell.
@@ -298,11 +293,10 @@ pub fn TerminalPane(pane: PaneId, project: ProjectId, place: ReportSource) -> El
             div {
                 id: "{id}",
                 class: "terminal-host",
-                // The keys of a focused terminal are the shell's: only those
-                // with ⌘, which a terminal does not use, reach the app's
-                // shortcuts. Elsewhere `mod` is ctrl, which the shell needs.
+                // The keys of a focused terminal are the shell's, but for
+                // those `app_key` gives the app's shortcuts.
                 onkeydown: move |event: KeyboardEvent| {
-                    if !event.modifiers().meta() {
+                    if !app_key(&event) {
                         event.stop_propagation();
                     }
                 },
@@ -388,4 +382,15 @@ async fn run_view(
         }
     };
     futures::future::join(from_view, to_view).await;
+}
+
+/// Whether a key pressed in a focused terminal goes to the app's shortcuts
+/// instead of the shell (`terminal_pane.js` holds the same rule): ⌘, which
+/// a terminal does not use, and, where `mod` is ctrl, ctrl with shift or
+/// tab, which a shell does not either. So `mod+shift+]` / `ctrl+tab` and the
+/// other shifted defaults still switch tabs and split from a terminal on
+/// Linux and Windows, where plain ctrl keys are the shell's.
+fn app_key(event: &KeyboardEvent) -> bool {
+    let modifiers = event.modifiers();
+    modifiers.meta() || (modifiers.ctrl() && (modifiers.shift() || event.key() == Key::Tab))
 }
