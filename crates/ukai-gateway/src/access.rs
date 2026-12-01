@@ -17,6 +17,7 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use tonic::Status;
 use ukai_proto::gateway::v1 as gw;
 
 use crate::Gateway;
@@ -247,6 +248,33 @@ pub async fn guard(
             Denial::AgentPod.into_response()
         }
         Err(denial) => denial.into_response(),
+    }
+}
+
+/// The bearer token of a request.
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|token| !token.is_empty())
+}
+
+/// The agent pod whose relay token `request` carries, as its Job says.
+pub async fn pod_asking<T>(
+    gateway: &Gateway,
+    request: &tonic::Request<T>,
+) -> Result<crate::cluster::PodIdentity, Status> {
+    let headers = request.metadata().clone().into_headers();
+    let token = bearer(&headers)
+        .ok_or_else(|| Status::unauthenticated("a pod asks with its relay's token"))?;
+    match gateway.cluster.pod_of(token).await {
+        Ok(Some(pod)) => Ok(pod),
+        Ok(None) => Err(Status::unauthenticated("no agent pod has this token")),
+        Err(error) => {
+            tracing::warn!(%error, "cannot look up the pod asking");
+            Err(Status::unavailable("cannot look up the pod asking"))
+        }
     }
 }
 

@@ -17,6 +17,7 @@ use ukai_domain::checkout::{
 use ukai_domain::flow::{FlowListing, Order, Ordered, RunChunk};
 use ukai_domain::ports::PortListing;
 use ukai_domain::review::{AnnotateRequest, Review};
+use ukai_domain::role::Role;
 use ukai_domain::schedule::{ScheduleInfo, ScheduleSpec, Trigger};
 use ukai_proto::gateway::v1 as gw;
 use ukai_proto::gateway::v1::schedule_change::Outcome as Change;
@@ -140,7 +141,7 @@ impl gw::agents_server::Agents for Api {
                     id: id.clone(),
                     command: agent.command.clone(),
                     args: agent.args.clone(),
-                    secretary: agent.secretary,
+                    secretary: agent.role == Role::Secretary,
                 })
                 .collect(),
         }))

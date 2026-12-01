@@ -103,6 +103,7 @@ mod metrics;
 mod reports;
 mod schedules;
 mod secretary;
+mod store_client;
 
 use crate::archive::Archive;
 use crate::bridge::{connect_relay_url, pump, relay};

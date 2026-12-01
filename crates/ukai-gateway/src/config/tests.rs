@@ -34,14 +34,14 @@ fn kubernetes_agent_has_defaults() {
     assert_eq!(agent.workspace.git_ref, None);
     assert_eq!(agent.knowledge, None);
     assert_eq!(agent.knowledge_scope(), "github.com/org/repo");
-    assert!(!agent.secretary && !agent.researcher);
+    assert_eq!(agent.role, Role::Worker);
     assert!(agent.mcp_servers.is_empty());
 }
 
 #[test]
 fn a_researcher_declares_the_mcp_servers_it_reaches_outside_by() {
     let extra = r#"
-        researcher = true
+        role = "researcher"
         [agents.k.mcp_servers.github]
         command = "github-mcp-server"
         args = ["stdio"]
@@ -55,7 +55,7 @@ fn a_researcher_declares_the_mcp_servers_it_reaches_outside_by() {
     let Some(agent) = agents.remove("k") else {
         panic!("expected agent `k`");
     };
-    assert!(agent.researcher);
+    assert_eq!(agent.role, Role::Researcher);
     assert_eq!(
         agent.mcp_servers.get("github"),
         Some(&McpServer {
@@ -146,11 +146,6 @@ fn agents_on_different_repositories_share_a_named_project() {
     IMAGE,
     "knowledge = \"My Project\"",
     Problem::InvalidKnowledgeScope { context: "agents.k.knowledge".into(), value: "My Project".into() }
-)]
-#[case::both_roles(
-    IMAGE,
-    "secretary = true\nresearcher = true",
-    Problem::RoleConflict { context: "agents.k".into() }
 )]
 #[case::mcp_server_named_ukai(
     IMAGE,

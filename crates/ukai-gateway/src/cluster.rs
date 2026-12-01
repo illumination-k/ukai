@@ -24,9 +24,10 @@ use ukai_domain::terminal::{Size, TERMINAL_PATH};
 
 use crate::job::{
     AGENT_ANNOTATION, AGENT_CONTAINER, GIT_ANNOTATION, KNOWLEDGE_ANNOTATION, MANAGED_BY,
-    PANE_ANNOTATION, Plan, RELAY_PORT, RELAY_TOKEN_ENV, REPORTS_PATH, Runtime, WORKSPACE_CONTAINER,
-    WORKSPACE_LABEL, job,
+    PANE_ANNOTATION, Plan, Runtime, WORKSPACE_CONTAINER, WORKSPACE_LABEL, job,
 };
+use ukai_domain::relay::{RELAY_PORT, RELAY_TOKEN_ENV};
+use ukai_domain::report::REPORTS_PATH;
 
 /// Long enough for a cold node to pull a large image and clone the repository.
 const POD_TIMEOUT: Duration = Duration::from_secs(15 * 60);

@@ -17,6 +17,7 @@ use std::time::Duration;
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::StatusCode;
 use tonic::{Request, Response, Status};
+use ukai_domain::role::Grant;
 use ukai_domain::schedule::{ScheduleInfo, ScheduleSpec, Task};
 use ukai_domain::secretary::{Entry, PromptBody, SessionSummary, Started, marked, unmarked};
 use ukai_proto::gateway::v1 as gw;
@@ -45,14 +46,14 @@ struct Asking {
 
 impl PodSecretary {
     async fn asking<T>(&self, request: &Request<T>) -> Result<Asking, Status> {
-        let pod = crate::knowledge::pod_asking(&self.gateway, request).await?;
+        let pod = crate::access::pod_asking(&self.gateway, request).await?;
         let agent = pod
             .agent
             .filter(|agent| {
                 self.gateway
                     .agents
                     .get(agent)
-                    .is_some_and(|declared| declared.secretary)
+                    .is_some_and(|declared| declared.role.may(Grant::Workspaces))
             })
             .ok_or_else(|| Status::permission_denied("this pod's agent is not a secretary"))?;
         Ok(Asking {

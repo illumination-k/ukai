@@ -19,7 +19,7 @@ use ukai_proto::metrics::v1::metrics_store_client::MetricsStoreClient;
 
 use crate::Gateway;
 use crate::api::Api;
-use crate::knowledge::{answer, request};
+use crate::store_client::{answer, request};
 
 /// The metrics side of `ukai-store`, at the address the gateway was given.
 #[derive(Clone)]
@@ -30,9 +30,9 @@ pub struct MetricsClient {
 }
 
 impl MetricsClient {
-    /// A client of the store at `url`; see [`crate::knowledge::connect`].
+    /// A client of the store at `url`; see [`crate::store_client::connect`].
     pub fn new(url: &str, token: &str) -> Result<Self, String> {
-        let (channel, token) = crate::knowledge::connect(url, token)?;
+        let (channel, token) = crate::store_client::connect(url, token)?;
         Ok(Self {
             client: MetricsStoreClient::new(channel),
             token,
@@ -162,7 +162,7 @@ impl gw::workspace_metrics_server::WorkspaceMetrics for PodMetrics {
         request: Request<gw::WorkspaceRecordRequest>,
     ) -> Result<Response<pb::RecordResponse>, Status> {
         let store = store(&self.gateway)?;
-        let pod = crate::knowledge::pod_asking(&self.gateway, &request).await?;
+        let pod = crate::access::pod_asking(&self.gateway, &request).await?;
         let mut turn = request
             .into_inner()
             .turn
@@ -176,7 +176,7 @@ impl gw::workspace_metrics_server::WorkspaceMetrics for PodMetrics {
         request: Request<gw::WorkspaceRecordFlowRequest>,
     ) -> Result<Response<pb::RecordResponse>, Status> {
         let store = store(&self.gateway)?;
-        let pod = crate::knowledge::pod_asking(&self.gateway, &request).await?;
+        let pod = crate::access::pod_asking(&self.gateway, &request).await?;
         let mut run = request
             .into_inner()
             .run
