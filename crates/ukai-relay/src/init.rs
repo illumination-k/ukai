@@ -52,7 +52,7 @@ pub struct Supervisor {
 
 impl Supervisor {
     /// Start `program` (looked up in `PATH`) with `args`, and forward
-    /// [`FORWARDED`] signals to it from a thread of their own. They are
+    /// `FORWARDED` signals to it from a thread of their own. They are
     /// blocked first in the calling thread, which the forwarder inherits, so
     /// a process-directed signal waits for it as long as no other thread
     /// takes it: call this before starting any.

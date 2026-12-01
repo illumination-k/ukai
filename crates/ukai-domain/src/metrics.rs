@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// One turn, as [`Recorder`] measured it.
+/// One turn, as `ukai_relay::metrics::Recorder` measured it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TurnRecord {
     pub session_id: Option<String>,

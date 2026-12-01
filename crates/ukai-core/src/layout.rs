@@ -272,7 +272,7 @@ impl Layout {
     /// Move the boundary between children `index` and `index + 1` of the
     /// split at `path` (child indices from the active tab's root), giving the
     /// first of them `share` of the space the two have together, clamped to
-    /// [`MIN_SHARE`]. Returns whether there was such a boundary.
+    /// `MIN_SHARE`. Returns whether there was such a boundary.
     pub fn resize(&mut self, path: &[usize], index: usize, share: f32) -> bool {
         if !share.is_finite() {
             return false;
