@@ -12,6 +12,12 @@ description = "ukai desktop app: drive many ACP agents side by side"
 name = "ukai"
 path = "src/main.rs"
 
+[features]
+default = ["voice"]
+# Voice input: the microphone (cpal) and whisper.cpp, which builds with cmake
+# and libclang. Without it the app builds without either.
+voice = ["dep:ukai-voice"]
+
 [dependencies]
 arboard = { workspace = true }
 base64 = { workspace = true }
@@ -29,7 +35,7 @@ ukai-acp = { workspace = true }
 ukai-config = { workspace = true }
 ukai-core = { workspace = true }
 ukai-domain = { workspace = true }
-ukai-voice = { workspace = true }
+ukai-voice = { workspace = true, optional = true }
 uuid = { workspace = true }
 webbrowser = { workspace = true }
 

@@ -132,6 +132,8 @@ run = [
 description = "Lint Rust with clippy, fmt check, cargo-deny, cargo-audit"
 run = [
   "cargo clippy --locked --workspace --all-targets --all-features -- -D warnings",
+  # The app without voice input (no whisper.cpp, no microphone) still builds.
+  "cargo clippy --locked -p ukai-app --no-default-features -- -D warnings",
   "cargo fmt --all --check",
   "\"$(mise where cargo:dioxus-cli)/bin/dx\" fmt --check --package ukai-app",
   "cargo deny check",

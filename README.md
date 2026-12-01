@@ -41,5 +41,9 @@ model = "models/ggml-base.bin" # relative to config.toml's directory
 language = "ja" # ISO 639-1; detected when omitted
 ```
 
+Voice input is the `ukai-app` cargo feature `voice`, on by default;
+`cargo run -p ukai-app --no-default-features` builds without whisper.cpp and
+the microphone.
+
 Tabs and splits are arranged in the app and saved, with the projects you
 opened, in `~/.local/state/ukai/state.json`.

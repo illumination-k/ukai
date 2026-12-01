@@ -1,26 +1,45 @@
 //! Dictation into a composer: record the microphone, then transcribe on this
 //! machine with the whisper model named in the user's `[voice]`
 //! (`ukai_voice`). Nothing is sent anywhere.
+//!
+//! Without the `voice` feature the app is built without whisper.cpp and the
+//! microphone: the 🎤 is not shown, and the shortcut says why it does nothing.
 
 use std::path::PathBuf;
+#[cfg(feature = "voice")]
 use std::sync::Arc;
 
+#[cfg(feature = "voice")]
 use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
+#[cfg(feature = "voice")]
 use tokio::sync::OnceCell;
+#[cfg(feature = "voice")]
 use ukai_voice::{Recorder, Transcriber};
 
 use crate::projects::Paths;
+
+/// Whether this build has voice input at all.
+pub const AVAILABLE: bool = cfg!(feature = "voice");
 
 /// The user's voice settings and, once first used, the loaded model.
 #[derive(Clone)]
 pub struct Voice {
     /// The model and language, or why voice input is unavailable.
     setup: Result<(PathBuf, Option<String>), String>,
+    #[cfg(feature = "voice")]
     model: Arc<OnceCell<Result<Transcriber, String>>>,
 }
 
 impl Voice {
+    #[cfg(not(feature = "voice"))]
+    pub fn load(_paths: &Paths) -> Self {
+        Self {
+            setup: Err("This build of ukai has no voice input (cargo feature `voice`)".to_owned()),
+        }
+    }
+
+    #[cfg(feature = "voice")]
     pub fn load(paths: &Paths) -> Self {
         let config_dir = paths.user_config.as_deref().and_then(|file| file.parent());
         let setup = match ukai_config::load_user(paths.user_config.as_deref()) {
@@ -41,6 +60,7 @@ impl Voice {
     }
 
     /// The model, loaded on first use off the UI thread.
+    #[cfg(feature = "voice")]
     async fn transcriber(&self) -> Result<Transcriber, String> {
         let (path, language) = self.setup.clone()?;
         self.model
@@ -61,7 +81,12 @@ impl Voice {
 pub enum Dictation {
     #[default]
     Idle,
+    #[cfg(feature = "voice")]
     Recording(Recorder),
+    #[cfg_attr(
+        not(feature = "voice"),
+        expect(dead_code, reason = "only voice input transcribes")
+    )]
     Transcribing,
 }
 
@@ -77,9 +102,24 @@ impl Drop for DictationOwner {
     }
 }
 
+/// Without voice input, say so.
+#[cfg(not(feature = "voice"))]
+pub fn toggle(
+    voice: &Voice,
+    _dictation: Signal<Dictation>,
+    _draft: Signal<String>,
+    mut error: Signal<Option<String>>,
+    _keep: impl Sized + 'static,
+) {
+    if let Err(message) = &voice.setup {
+        error.set(Some(message.clone()));
+    }
+}
+
 /// Start recording into `draft`, or stop and transcribe what was recorded.
 /// Problems go to `error`. `keep` is held until the work this starts has
 /// written the signals: what keeps them from being dropped meanwhile.
+#[cfg(feature = "voice")]
 pub fn toggle(
     voice: &Voice,
     mut dictation: Signal<Dictation>,

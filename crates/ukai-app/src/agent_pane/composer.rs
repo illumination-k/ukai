@@ -127,6 +127,7 @@ pub(super) fn ComposerView(pane: PaneId) -> Element {
     let stop_title = shortcuts.title("Stop", Action::Stop);
     let (mic_class, mic_label) = match &*dictation.read() {
         Dictation::Idle => ("icon mic", "Dictate"),
+        #[cfg(feature = "voice")]
         Dictation::Recording(_) => ("icon mic recording", "Stop dictating"),
         Dictation::Transcribing => ("icon mic transcribing", "Transcribing…"),
     };
@@ -263,11 +264,13 @@ pub(super) fn ComposerView(pane: PaneId) -> Element {
                         onclick: move |_| pick_attachments(&pick_lease, pick_checkout.clone()),
                         Svg { icon: Icon::Paperclip }
                     }
-                    button {
-                        class: mic_class,
-                        title: "{mic_title}",
-                        onclick: move |_| voice::toggle(&voice, dictation, draft, error, mic_lease.clone()),
-                        Svg { icon: Icon::Mic }
+                    if voice::AVAILABLE {
+                        button {
+                            class: mic_class,
+                            title: "{mic_title}",
+                            onclick: move |_| voice::toggle(&voice, dictation, draft, error, mic_lease.clone()),
+                            Svg { icon: Icon::Mic }
+                        }
                     }
                     if !config.is_empty() {
                         ConfigControls { pane, options: config, disabled: !writable }
