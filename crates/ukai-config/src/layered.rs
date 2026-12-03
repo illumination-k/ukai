@@ -39,7 +39,9 @@ fn dir(
 }
 
 /// Overlay `project` on `user`: agents and gateways are replaced by id, project
-/// permission rules are consulted before the user's, project, report, and
+/// permission rules are consulted before the user's, the user's `[auth]`
+/// choices replace the project's by id (how one signs in is personal),
+/// project, report, and
 /// review settings come from the project, and keybindings and voice from the
 /// user.
 pub fn merge(user: Config, project: Config) -> Config {
@@ -49,11 +51,14 @@ pub fn merge(user: Config, project: Config) -> Config {
     gateways.extend(project.gateways);
     let mut permissions = project.permissions;
     permissions.extend(user.permissions);
+    let mut auth = project.auth;
+    auth.extend(user.auth);
     Config {
         project: project.project,
         agents,
         gateways,
         permissions,
+        auth,
         reports: project.reports,
         review: project.review,
         keybindings: user.keybindings,
@@ -267,6 +272,28 @@ mod tests {
                 ("team", "https://project.example")
             ]
         );
+    }
+
+    #[test]
+    fn user_auth_overrides_project_auth_by_id() {
+        let user = config("[auth]\ngemini = \"oauth-personal\"\nghost = \"login\"\n");
+        let project = config("[auth]\ngemini = \"gemini-api-key\"\nclaude = \"claude-login\"\n");
+        let merged = merge(user, project);
+        let auth: Vec<(&str, &str)> = merged
+            .auth
+            .iter()
+            .map(|(agent, method)| (agent.as_str(), method.as_str()))
+            .collect();
+        assert_eq!(
+            auth,
+            [
+                ("claude", "claude-login"),
+                ("gemini", "oauth-personal"),
+                ("ghost", "login")
+            ]
+        );
+        // An agent this project does not have is not a problem.
+        assert_eq!(validate::validate(&merged), []);
     }
 
     #[test]

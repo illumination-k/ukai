@@ -1,4 +1,4 @@
-//! A pane's transcript: the update offer, the entries, and the message
+//! A pane's transcript: the update offer, the sign-in, the entries, and the message
 //! queued behind a turn.
 
 use std::cell::RefCell;
@@ -36,6 +36,7 @@ pub(super) fn TranscriptView(pane: PaneId) -> Element {
             transcript.awaiting_permission(),
             transcript.entries.is_empty(),
             transcript.update.clone(),
+            transcript.sign_in.clone(),
             transcript.queued.clone(),
         )
     });
@@ -45,7 +46,7 @@ pub(super) fn TranscriptView(pane: PaneId) -> Element {
     let Some((mut transcript, composer, _)) = current else {
         return rsx! {};
     };
-    let Some((status, awaiting, empty, update, steer)) = shown else {
+    let Some((status, awaiting, empty, update, sign_in, steer)) = shown else {
         return rsx! {};
     };
     let idle = status == Status::Idle;
@@ -107,6 +108,43 @@ pub(super) fn TranscriptView(pane: PaneId) -> Element {
                                     }
                                 },
                                 "Start without updating"
+                            }
+                        }
+                    }
+                }
+                if let Some(sign_in) = sign_in {
+                    div { class: "connect sign-in",
+                        p { class: "title", "Sign in to the agent" }
+                        p { class: "muted",
+                            "It needs you signed in before it opens a session. To use one of these "
+                            "without asking, name it under "
+                            code { "[auth]" }
+                            " in ukai.toml."
+                        }
+                        if let Some(error) = &sign_in.error {
+                            p { class: "sign-in-error", "{error}" }
+                        }
+                        div { class: "sign-in-methods",
+                            for method in sign_in.methods {
+                                button {
+                                    key: "{method.id}",
+                                    class: "outline",
+                                    onclick: {
+                                        let id = method.id.clone();
+                                        move |_| {
+                                            transcript.write().chose_sign_in();
+                                            let handle = app.sessions.peek().get(&pane).and_then(|s| s.handle.clone());
+                                            if let Some(handle) = handle {
+                                                handle.authenticate(id.clone());
+                                            }
+                                        }
+                                    },
+                                    span { class: "name", "{method.name}" }
+                                    code { class: "muted", "{method.id}" }
+                                    if let Some(description) = &method.description {
+                                        span { class: "muted", "{description}" }
+                                    }
+                                }
                             }
                         }
                     }

@@ -130,10 +130,21 @@ Pod の中で書かれたレポートは relay の読み取り専用 HTTP から
 
 ### セッションのライフサイクル
 
-1. `connect(agent_id)` → `initialize`（capability 交換、認証が必要なら `authenticate`）
-2. `session/new { cwd, mcpServers }` → `SessionHandle`
+1. `connect(agent_id)` → `initialize`（capability 交換。`authMethods` もここで受け取る）
+2. `session/new { cwd, mcpServers }` → `SessionHandle`。`auth_required`（`-32000`）なら下の「サインイン」をして
+   やり直す
 3. `session/prompt` を投げ、`session/update` 通知を `SessionEvent` に変換して UI へ流す
 4. `session/cancel`、切断時は `session/load`（agent が `loadSession` を広告している場合）で自動で復帰（後述「再接続」）
+
+**サインイン**: `session/new`（と `session/load` / `session/resume`）が `auth_required` を返したら、
+`initialize` の `authMethods` のうち `agent` 型（エージェント自身が `authenticate` で処理するもの: ブラウザでの
+OAuth、保存済みの API キーなど）から 1 つ選んで `authenticate { methodId }` を送り、セッションの作成をやり直す。
+選び方は `ukai.toml` の `[auth]`（エージェント id → method id）が先で、無い・エージェントが出していない・失敗した
+ときは `SessionEvent::AuthRequired { methods, error }` を出し、pane に選択肢を並べて
+`SessionHandle::authenticate` を待つ（待つ間はハンドシェイクのタイムアウトに数えない）。成功した method は
+接続をまたいで覚え、再接続で同じ `auth_required` が来ても聞き直さない。`terminal` 型（エージェントのコマンドを
+対話端末でもう一度起動する）は client capability `auth.terminal` を広告しないので来ない前提で、来ても
+選択肢から外す。`agent` 型が 1 つもなければ、エージェント自身の CLI でサインインするよう言ってセッションを閉じる。
 
 新しいセッション（復元ではないもの）は、1 と 2 の間でエージェントの版を確かめる（`ukai_acp::updates`）。
 `initialize` 応答の `agentInfo.name` が npm のパッケージ名として読めれば registry.npmjs.org の `latest` を引き
@@ -945,7 +956,8 @@ secret_env = { GITHUB_PERSONAL_ACCESS_TOKEN = "scout-github/token" } # <secret>/
 3. （今後）ローカル上書き: `ukai.local.toml`（gitignore 前提）… 個人の URL やトークン参照
 
 `ukai_config::load_layered` が後勝ちで合成する: `agents.<id>` と `gateways.<id>` は id 単位で置換、`permissions` は
-プロジェクトの規則を先に評価、`project` / `reports` はプロジェクトのもの、`keybindings` / `voice` はユーザーのもの。検証は合成後に 1 回だけ行う
+プロジェクトの規則を先に評価、`auth.<id>` はユーザーのものが id 単位でプロジェクトのものに勝つ（どのサインインを使うか
+は個人の都合なので）、`project` / `reports` はプロジェクトのもの、`keybindings` / `voice` はユーザーのもの。検証は合成後に 1 回だけ行う
 （ユーザー側で定義したエージェントをプロジェクトの規則から参照できるように）。
 **秘密情報はファイルに書かせない**。`${env:NAME}`（環境変数）と `${keychain:NAME}`（OS のキーチェーン、
 サービス `ukai`・アカウント `NAME` の項目）の展開のみ許し、未定義なら起動時にエラーではなく
@@ -987,6 +999,10 @@ url = "https://ukai.example.com" # gateway のルート（wss:// でも同じ）
 headers = { Authorization = "Bearer ${keychain:ukai-gateway}" }
 workspace = "pod" # 新しい pane の既定: shared | pod
 
+# ---- サインイン（エージェントが auth_required を返したとき） -------------------
+[auth] # エージェント id → そのエージェントの authMethods の id。無ければ pane で選ぶ
+gemini = "gemini-api-key" # 個人の選択なので、ふつうはユーザーの config.toml に書く
+
 # ---- パーミッション自動応答 ------------------------------------------------
 [[permissions]] # 上から順に、agent / tool_kind / title がすべて合う最初の規則が答える
 agent = "claude" # 省略ですべてのエージェント
@@ -1022,6 +1038,9 @@ p0 = "マージ不可（壊れる・危ない）"
 `ask` は探索をそこで止めてユーザーに聞く（カードから保存した規則より強い）。要求が `kind` を言わなければ、
 同じ `toolCallId` のツール呼び出し（サブエージェントのものも）の種類を使う。未知の `tool_kind` と読めない
 `title` の glob は検証エラー。設定の規則で決まらなければ、カードから保存した規則（下の「パーミッション要求」）を見る。
+
+`[auth]` の method id は空にできない（検証エラー）。エージェント id は検証しない: ユーザーの `config.toml` は
+どのプロジェクトにも重なるので、あるプロジェクトに無いエージェントの指定は無視する。
 
 `[review]` の説明は 1 行 200 文字まで、見えない文字は不可。タグは小文字・数字・`-` の 32 文字まで。
 
@@ -1779,8 +1798,10 @@ run は始めたターンより長く続き、MCP サーバーからターンは
   手元のポートの一覧も今はない（macOS には `/proc` がなく、マシン全体の listen は雑音が多い）。
 - browser pane の子 WebView を保存領域ありにするか（タブを切り替えてもログインが残る）。macOS では既定の
   データストアがアプリの web view と共有になるので、分けるなら `data_store_identifier`（macOS 14+）が要る。
-- 認証: RFD は認証を別ページに切り出している。OAuth 系のクラウドエージェントをどう扱うか（ブラウザで
-  ログインしてトークンを受け取るフロー）を Phase 2 で決める。
+- 認証: `agent` 型の `authMethods` は選べるようにした（上の「サインイン」）。`terminal` 型（`auth.terminal` を
+  広告し、エージェントのコマンドに `args` / `env` を足して対話端末で走らせる）を pane の端末で扱うか、
+  pane で選んだ method を `[auth]` に保存するか、ログアウト（`AgentAuthCapabilities::logout`）を出すかは未定。
+  gateway のエージェントで relay が `authenticate` を通すかも未確認。
 - ACP v2（`unstable_protocol_v2`）をいつ追うか。`SessionEvent` 境界で吸収できる前提だが要確認。
 - 同一エージェントへの複数セッションを 1 connection に載せるか、セッションごとに connection を張るか
   （サーバ側実装の対応状況次第）。

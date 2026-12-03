@@ -23,6 +23,13 @@ pub struct Config {
     pub gateways: BTreeMap<String, Gateway>,
     #[serde(default)]
     pub permissions: Vec<PermissionRule>,
+    /// How to sign in to an agent that asks (ACP `auth_required`), by agent
+    /// id: the id of one of the `authMethods` it offers, such as
+    /// `gemini-api-key`. An agent without one, or that does not offer it,
+    /// has the user choose in its pane. Ids of agents a project lacks are
+    /// ignored, since the user file is shared by every project.
+    #[serde(default)]
+    pub auth: BTreeMap<String, String>,
     #[serde(default)]
     pub reports: Reports,
     #[serde(default)]

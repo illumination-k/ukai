@@ -302,6 +302,7 @@ fn start_session(
                 Some(latest) => UpdateCheck::npm().expecting(latest),
                 None => UpdateCheck::npm(),
             }),
+            auth: context.config.auth.get(agent).cloned(),
         },
     ))
 }

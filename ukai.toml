@@ -31,6 +31,13 @@ transport = "http"
 url = "https://agents.example.com/acp"
 headers = { Authorization = "Bearer ${env:UKAI_CLOUD_TOKEN}" }
 
+# How to sign in to an agent that asks for it: the id of one of the
+# `authMethods` it offers. Without one, its pane lists them to choose from.
+# Which to use is personal, so this usually goes in the user config.toml:
+#
+# [auth]
+# gemini = "gemini-api-key"
+
 [[permissions]]
 agent = "claude"
 tool_kind = "read"

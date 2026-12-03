@@ -92,7 +92,8 @@ pub(super) async fn serve(
                     Ok(())
                 })?;
             }
-            Some(SessionCommand::Proceed) => {}
+            // Only setup waits on these.
+            Some(SessionCommand::Proceed | SessionCommand::Authenticate { .. }) => {}
             Some(SessionCommand::ResolvePermission { id, option }) => {
                 if let Some(responder) = parked.remove(&id) {
                     let outcome = match option {

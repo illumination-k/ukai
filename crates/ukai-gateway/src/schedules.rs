@@ -485,6 +485,7 @@ async fn run_prompt(
             fs_root: None,
             restore: None,
             update_check: None,
+            auth: None,
         },
         ukai_acp::ReconnectPolicy::NEVER,
     );

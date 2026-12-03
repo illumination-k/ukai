@@ -23,6 +23,8 @@ pub enum Problem {
         glob: String,
         message: String,
     },
+    #[error("auth.{0}: name one of the agent's sign-in method ids")]
+    EmptyAuthMethod(String),
     #[error("agents.{0}: an agent id has no `/`, which names a gateway's agent")]
     AgentIdWithSlash(String),
     #[error("gateways.{0}: a gateway id is not empty and has no `/`")]
@@ -115,6 +117,11 @@ pub(crate) fn validate(config: &Config) -> Vec<Problem> {
             });
             kind.into_iter().chain(title)
         });
+    let empty_auth = config
+        .auth
+        .iter()
+        .filter(|(_, method)| method.trim().is_empty())
+        .map(|(agent, _)| Problem::EmptyAuthMethod(agent.clone()));
     let slashed_agents = config
         .agents
         .keys()
@@ -153,6 +160,7 @@ pub(crate) fn validate(config: &Config) -> Vec<Problem> {
         .map(|language| Problem::InvalidVoiceLanguage(language.clone()));
     unknown_agents
         .chain(bad_rules)
+        .chain(empty_auth)
         .chain(slashed_agents)
         .chain(bad_gateways)
         .chain(outside_dirs)

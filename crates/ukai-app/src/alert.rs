@@ -28,7 +28,7 @@ pub fn raise(
     }
     if matches!(
         alert,
-        Alert::NeedsInput { .. } | Alert::UpdateAvailable { .. }
+        Alert::NeedsInput { .. } | Alert::UpdateAvailable { .. } | Alert::SignInRequired
     ) {
         window
             .window

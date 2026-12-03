@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agent_client_protocol::schema::v1::{
-    AgentCapabilities, AvailableCommand, AvailableCommandsUpdate, Diff, InitializeResponse,
-    ListSessionsResponse, LoadSessionResponse, NewSessionResponse, PermissionOption,
-    PermissionOptionKind, PromptCapabilities, PromptResponse, RequestPermissionOutcome,
-    ResumeSessionResponse, SessionCapabilities, SessionConfigOptionCategory,
-    SessionConfigSelectGroup, SessionConfigSelectOption, SessionInfo, SessionInfoUpdate,
-    SessionListCapabilities, SessionResumeCapabilities, SetSessionConfigOptionResponse, StopReason,
-    ToolCall, ToolCallUpdate, ToolCallUpdateFields, ToolKind, UnstructuredCommandInput,
-    UsageUpdate, WriteTextFileRequest,
+    AgentCapabilities, AuthMethodAgent, AuthMethodTerminal, AuthenticateResponse, AvailableCommand,
+    AvailableCommandsUpdate, Diff, InitializeResponse, ListSessionsResponse, LoadSessionResponse,
+    NewSessionResponse, PermissionOption, PermissionOptionKind, PromptCapabilities, PromptResponse,
+    RequestPermissionOutcome, ResumeSessionResponse, SessionCapabilities,
+    SessionConfigOptionCategory, SessionConfigSelectGroup, SessionConfigSelectOption, SessionInfo,
+    SessionInfoUpdate, SessionListCapabilities, SessionResumeCapabilities,
+    SetSessionConfigOptionResponse, StopReason, ToolCall, ToolCallUpdate, ToolCallUpdateFields,
+    ToolKind, UnstructuredCommandInput, UsageUpdate, WriteTextFileRequest,
 };
 use agent_client_protocol::schema::v1::{
     AvailableCommandInput, ContentBlock, ContentChunk, EmbeddedResourceResource, ImageContent,
@@ -35,6 +35,8 @@ struct Caps {
     resume: bool,
     steering: bool,
     list: bool,
+    /// Sessions need a sign-in first: see [`mock_agent`].
+    auth: bool,
 }
 
 /// Behaviour is chosen by the prompt text:
@@ -60,8 +62,14 @@ struct Caps {
 /// `session/list` answers two sessions in `cwd`, one page each.
 /// Every session starts with [`mock_config`]'s settings; setting one answers
 /// with it changed, and an unknown one fails.
+///
+/// With [`Caps::auth`] it offers the sign-ins `login` and `key` (and a
+/// `terminal` one, which a client that does not say it runs them is not to
+/// see), and `session/new` answers `auth_required` until `login` is used;
+/// `key` fails with "no key set".
 fn mock_agent(caps: Caps) -> impl ConnectTo<Client> {
     let offered_fs = Arc::new(std::sync::Mutex::new(String::new()));
+    let signed_in = Arc::new(AtomicBool::new(!caps.auth));
     // Where a running `wait` turn takes its steer.
     let waiting = Arc::new(std::sync::Mutex::new(
         None::<tokio::sync::oneshot::Sender<String>>,
@@ -98,7 +106,12 @@ fn mock_agent(caps: Caps) -> impl ConnectTo<Client> {
                                             .embedded_context(true),
                                     ),
                             )
-                            .agent_info(Implementation::new("mock", "1.0.0").title("Mock Agent")),
+                            .agent_info(Implementation::new("mock", "1.0.0").title("Mock Agent"))
+                            .auth_methods(if caps.auth {
+                                mock_auth_methods()
+                            } else {
+                                Vec::new()
+                            }),
                     )
                 }
             },
@@ -155,9 +168,29 @@ fn mock_agent(caps: Caps) -> impl ConnectTo<Client> {
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async |_: NewSessionRequest, responder, _cx| {
-                responder
-                    .respond(NewSessionResponse::new(SESSION).config_options(mock_config(None)))
+            {
+                let signed_in = signed_in.clone();
+                async move |_: NewSessionRequest, responder, _cx| {
+                    if !signed_in.load(Ordering::SeqCst) {
+                        return responder
+                            .respond_with_error(agent_client_protocol::Error::auth_required());
+                    }
+                    responder
+                        .respond(NewSessionResponse::new(SESSION).config_options(mock_config(None)))
+                }
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: AuthenticateRequest, responder, _cx| match &*request.method_id.0 {
+                "login" => {
+                    signed_in.store(true, Ordering::SeqCst);
+                    responder.respond(AuthenticateResponse::new())
+                }
+                "key" => responder.respond_with_error(
+                    agent_client_protocol::Error::internal_error().data("no key set"),
+                ),
+                _ => responder.respond_with_error(agent_client_protocol::Error::invalid_params()),
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -408,6 +441,32 @@ fn mock_agent(caps: Caps) -> impl ConnectTo<Client> {
 }
 
 /// A grouped model select and a boolean, with `set` applied to whichever it fits.
+fn mock_auth_methods() -> Vec<AuthMethod> {
+    vec![
+        AuthMethod::Agent(AuthMethodAgent::new("login", "Log in")),
+        AuthMethod::Agent(
+            AuthMethodAgent::new("key", "API key").description("Uses MOCK_API_KEY".to_owned()),
+        ),
+        AuthMethod::Terminal(AuthMethodTerminal::new("tui", "Log in in a terminal")),
+    ]
+}
+
+/// What [`SessionEvent::AuthRequired`] offers of [`mock_auth_methods`].
+fn mock_auth_choices() -> Vec<AuthChoice> {
+    vec![
+        AuthChoice {
+            id: "login".into(),
+            name: "Log in".into(),
+            description: None,
+        },
+        AuthChoice {
+            id: "key".into(),
+            name: "API key".into(),
+            description: Some("Uses MOCK_API_KEY".into()),
+        },
+    ]
+}
+
 fn mock_config(set: Option<&SessionConfigOptionValue>) -> Vec<SessionConfigOption> {
     let model = set
         .and_then(SessionConfigOptionValue::as_value_id)
@@ -534,6 +593,17 @@ impl Harness {
         fs: bool,
         update_check: Option<UpdateCheck>,
     ) -> Self {
+        Self::spawn_signing_in(caps, restore, fs, update_check, None)
+    }
+
+    /// [`Self::spawn`], signing in with `auth` when the agent asks.
+    fn spawn_signing_in(
+        caps: Caps,
+        restore: Option<&str>,
+        fs: bool,
+        update_check: Option<UpdateCheck>,
+        auth: Option<&str>,
+    ) -> Self {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let root = dir.path().canonicalize().unwrap_or_else(|e| panic!("{e}"));
         let (client_end, agent_end) = Channel::duplex();
@@ -543,6 +613,7 @@ impl Harness {
             fs_root: fs.then(|| FsRoot::new(&root).unwrap_or_else(|e| panic!("{e}"))),
             restore: restore.map(str::to_owned),
             update_check,
+            auth: auth.map(str::to_owned),
         };
         let (handle, events) = spawn_on(client_end, None, ReconnectPolicy::NEVER, options);
         Self {
@@ -1461,6 +1532,7 @@ impl Harness {
             fs_root: None,
             restore: None,
             update_check: None,
+            auth: None,
         };
         let dialer = server.clone();
         let (handle, events) = spawn_on(
@@ -1706,4 +1778,88 @@ fn a_relay_reads_the_settings() {
         panic!("no settings");
     };
     assert_eq!(options[0].category.as_deref(), Some("model"));
+}
+
+fn signing_in(auth: Option<&str>) -> Harness {
+    let caps = Caps {
+        auth: true,
+        ..Caps::default()
+    };
+    Harness::spawn_signing_in(caps, None, false, None, auth)
+}
+
+const NO_KEY: &str = "Internal error: \"no key set\"";
+
+#[tokio::test]
+async fn signs_in_with_the_configured_method_without_asking() {
+    let mut harness = signing_in(Some("login"));
+    assert_eq!(
+        harness.until_ready().await,
+        vec![ready(SESSION, RestoreOutcome::Fresh)]
+    );
+}
+
+#[rstest::rstest]
+#[case::nothing_configured(None, None)]
+#[case::not_offered(Some("sso"), Some("the agent does not offer the sign-in `sso`"))]
+#[case::failing(Some("key"), Some(NO_KEY))]
+#[tokio::test]
+async fn asks_how_to_sign_in(#[case] auth: Option<&str>, #[case] error: Option<&str>) {
+    let mut harness = signing_in(auth);
+    assert_eq!(
+        harness.next().await,
+        SessionEvent::AuthRequired {
+            methods: mock_auth_choices(),
+            error: error.map(str::to_owned),
+        }
+    );
+    // Nothing is created while the user decides, and a method the agent did
+    // not offer is not passed on.
+    assert!(harness.handle.authenticate("tui"));
+    let waiting = tokio::time::timeout(Duration::from_millis(100), harness.events.recv()).await;
+    assert!(waiting.is_err(), "{waiting:?}");
+    assert!(harness.handle.authenticate("login"));
+    assert_eq!(
+        harness.until_ready().await,
+        vec![ready(SESSION, RestoreOutcome::Fresh)]
+    );
+}
+
+#[tokio::test]
+async fn asks_again_when_the_chosen_sign_in_fails() {
+    let mut harness = signing_in(None);
+    assert!(matches!(
+        harness.next().await,
+        SessionEvent::AuthRequired { error: None, .. }
+    ));
+    assert!(harness.handle.authenticate("key"));
+    assert_eq!(
+        harness.next().await,
+        SessionEvent::AuthRequired {
+            methods: mock_auth_choices(),
+            error: Some(NO_KEY.into()),
+        }
+    );
+    assert!(harness.handle.authenticate("login"));
+    assert_eq!(
+        harness.until_ready().await,
+        vec![ready(SESSION, RestoreOutcome::Fresh)]
+    );
+}
+
+#[tokio::test]
+async fn dropping_the_handle_while_signing_in_ends_without_a_session() {
+    let Harness {
+        handle, mut events, ..
+    } = signing_in(None);
+    assert!(matches!(
+        events.recv().await,
+        Some(SessionEvent::AuthRequired { .. })
+    ));
+    drop(handle);
+    let closed = tokio::time::timeout(Duration::from_secs(5), events.recv()).await;
+    assert_eq!(
+        closed.ok().flatten(),
+        Some(SessionEvent::Closed { error: None })
+    );
 }

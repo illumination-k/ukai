@@ -151,6 +151,10 @@ fn problems(src: &str) -> Vec<Problem> {
         message: "unclosed character class; missing ']'".into(),
     }
 )]
+#[case::empty_auth_method(
+    "[auth]\ngemini = \" \"",
+    Problem::EmptyAuthMethod("gemini".into())
+)]
 #[case::agent_id_with_slash(
     "[agents.\"team/claude\"]\ntransport = \"stdio\"\ncommand = \"a\"",
     Problem::AgentIdWithSlash("team/claude".into())

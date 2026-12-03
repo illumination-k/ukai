@@ -276,6 +276,39 @@ fn an_offered_update_waits_until_skipped_or_closed() {
     assert_eq!(closed.update, None);
 }
 
+fn auth_required(error: Option<&str>) -> SessionEvent {
+    SessionEvent::AuthRequired {
+        methods: vec![ukai_acp::AuthChoice {
+            id: "login".into(),
+            name: "Log in".into(),
+            description: None,
+        }],
+        error: error.map(str::to_owned),
+    }
+}
+
+#[rstest]
+#[case::chosen(None)]
+#[case::ready(Some(ready(None, RestoreOutcome::Fresh)))]
+#[case::closed(Some(SessionEvent::Closed { error: None }))]
+fn a_sign_in_waits_until_chosen_ready_or_closed(#[case] then: Option<SessionEvent>) {
+    let mut transcript = folded([auth_required(Some("no key set"))]);
+    assert_eq!(
+        transcript.sign_in.as_ref().map(|s| s.error.as_deref()),
+        Some(Some("no key set"))
+    );
+    assert_eq!(transcript.status, Status::Connecting);
+    assert_eq!(
+        Alert::of(&auth_required(None), &transcript),
+        Some(Alert::SignInRequired)
+    );
+    match then {
+        Some(event) => transcript.apply(event),
+        None => transcript.chose_sign_in(),
+    }
+    assert_eq!(transcript.sign_in, None);
+}
+
 #[test]
 fn a_missed_update_is_an_error_notice() {
     let transcript = folded([

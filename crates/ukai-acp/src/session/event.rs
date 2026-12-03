@@ -24,6 +24,16 @@ pub type SessionEvents = mpsc::UnboundedReceiver<SessionEvent>;
 /// Identifies one pending permission request within a session.
 pub type PermissionId = u64;
 
+/// A way the agent offers to sign in (an ACP `authMethods` entry it handles
+/// itself through `authenticate`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthChoice {
+    /// What [`SessionHandle::authenticate`] takes.
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+}
+
 /// Something the agent did, translated for the UI.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
@@ -37,6 +47,14 @@ pub enum SessionEvent {
     /// and is still behind it, so its command or image fixes the version.
     /// The session starts without asking.
     UpdateMissed(Update),
+    /// The agent wants the user signed in before it opens the session, and
+    /// [`SessionOptions::auth`] did not settle it. Setup waits for
+    /// [`SessionHandle::authenticate`] with one of `methods`; `error` says
+    /// why the last attempt, if any, did not do.
+    AuthRequired {
+        methods: Vec<AuthChoice>,
+        error: Option<String>,
+    },
     /// `initialize` and session setup succeeded; prompts can be sent.
     Ready {
         agent: Option<String>,

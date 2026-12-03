@@ -19,11 +19,12 @@ use std::time::{Duration, Instant};
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::schema::v1::{
-    BooleanConfigOptionCapabilities, ClientCapabilities, ClientSessionCapabilities,
-    FileSystemCapabilities, Implementation, InitializeRequest, InitializeResponse,
-    LoadSessionRequest, NewSessionRequest, ReadTextFileRequest, ReadTextFileResponse,
-    RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest, SessionConfigOption,
-    SessionConfigOptionsCapabilities, SessionId, WriteTextFileRequest, WriteTextFileResponse,
+    AuthMethod, AuthenticateRequest, BooleanConfigOptionCapabilities, ClientCapabilities,
+    ClientSessionCapabilities, FileSystemCapabilities, Implementation, InitializeRequest,
+    InitializeResponse, LoadSessionRequest, NewSessionRequest, ReadTextFileRequest,
+    ReadTextFileResponse, RequestPermissionRequest, RequestPermissionResponse,
+    ResumeSessionRequest, SessionConfigOption, SessionConfigOptionsCapabilities, SessionId,
+    WriteTextFileRequest, WriteTextFileResponse,
 };
 use agent_client_protocol::{Agent, Client, ConnectTo, ConnectionTo, Responder, UntypedMessage};
 use tokio::sync::mpsc;
@@ -57,6 +58,9 @@ enum SessionCommand {
     },
     ListSessions,
     Proceed,
+    Authenticate {
+        method: String,
+    },
 }
 
 impl SessionCommand {
@@ -65,7 +69,10 @@ impl SessionCommand {
     fn needs_agent(&self) -> bool {
         match self {
             Self::Prompt(_) | Self::Steer(_) | Self::SetConfig { .. } | Self::ListSessions => true,
-            Self::Cancel | Self::ResolvePermission { .. } | Self::Proceed => false,
+            Self::Cancel
+            | Self::ResolvePermission { .. }
+            | Self::Proceed
+            | Self::Authenticate { .. } => false,
         }
     }
 }
@@ -120,6 +127,14 @@ impl SessionHandle {
         self.send(SessionCommand::Proceed)
     }
 
+    /// Sign in with one of the methods a [`SessionEvent::AuthRequired`]
+    /// offered; setup then goes on, or asks again.
+    pub fn authenticate(&self, method: impl Into<String>) -> bool {
+        self.send(SessionCommand::Authenticate {
+            method: method.into(),
+        })
+    }
+
     fn send(&self, command: SessionCommand) -> bool {
         self.commands.send(command).is_ok()
     }
@@ -139,6 +154,11 @@ pub struct SessionOptions {
     /// restored one, which may be in use elsewhere) and ask first when it
     /// is behind.
     pub update_check: Option<UpdateCheck>,
+    /// The `authMethods` id to sign in with when the agent asks for it
+    /// (`auth_required`), without asking the user; when the agent does not
+    /// offer it, or it fails, the user is asked
+    /// ([`SessionEvent::AuthRequired`]).
+    pub auth: Option<String>,
 }
 
 /// Start a session on the current tokio runtime.
@@ -279,6 +299,9 @@ struct Link {
     /// The session to continue on the first connection, from [`SessionOptions::restore`].
     restore: Option<String>,
     update_check: Option<UpdateCheck>,
+    /// The method to sign in with when the agent asks: the configured one,
+    /// then the one the user chose, so a reconnect does not ask again.
+    auth: Option<String>,
     /// Permission ids stay unique across connections.
     next_permission: Arc<AtomicU64>,
     /// The session, once a connection has set it up: later connections load it.
@@ -313,12 +336,14 @@ async fn run_session<T: ConnectTo<Client> + 'static>(
         fs_root,
         restore,
         update_check,
+        auth,
     } = options;
     let mut link = Link {
         cwd,
         fs_root,
         restore,
         update_check,
+        auth,
         next_permission: Arc::new(AtomicU64::new(0)),
         session: None,
         can_load: false,
@@ -580,11 +605,24 @@ async fn connect<T: ConnectTo<Client> + 'static>(
             // The time spent deciding is not the agent's.
             handshake.progressed();
             link.can_load = init.agent_capabilities.load_session;
-            let (session_id, restore, config) = progressing(
-                &handshake.last_progress,
-                open_session(&cx, restore.as_deref(), &init, &link.cwd, &handshake),
-            )
-            .await?;
+            let opened = loop {
+                let opened = progressing(
+                    &handshake.last_progress,
+                    open_session(&cx, restore.as_deref(), &init, &link.cwd, &handshake),
+                )
+                .await;
+                match opened {
+                    Err(error) if error.code == agent_client_protocol::ErrorCode::AuthRequired => {
+                        if let Some(ended) =
+                            sign_in(&cx, &init, error, link, &handshake, events, commands).await?
+                        {
+                            return Ok(ended);
+                        }
+                    }
+                    opened => break opened?,
+                }
+            };
+            let (session_id, restore, config) = opened;
             // A turn that ran before the connection dropped may have ended
             // since; the agent says when one is still running.
             events.turn_unknown();
@@ -697,6 +735,98 @@ async fn offer_update(
                 Some(_) => {}
             },
             () = cx.incoming_closed() => return Some(Ended::Lost),
+        }
+    }
+}
+
+/// The ways to sign in that ukai can use: those the agent handles itself.
+/// `terminal` ones are not offered, as ukai does not say it can run them.
+fn auth_choices(init: &InitializeResponse) -> Vec<AuthChoice> {
+    init.auth_methods
+        .iter()
+        .filter_map(|method| match method {
+            AuthMethod::Agent(method) => Some(AuthChoice {
+                id: method.id.0.to_string(),
+                name: method.name.clone(),
+                description: method.description.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Answer the agent's `auth_required`: sign in with `link.auth` when the
+/// agent offers it, else ask the user which way to and sign in with that.
+/// `Ok(None)` once signed in, for setup to go on; `Ok(Some)` when the handle
+/// or the connection went meanwhile; `Err` when there is no way to sign in.
+async fn sign_in(
+    cx: &ConnectionTo<Agent>,
+    init: &InitializeResponse,
+    required: agent_client_protocol::Error,
+    link: &mut Link,
+    handshake: &Handshake,
+    events: &Events,
+    commands: &mut mpsc::UnboundedReceiver<SessionCommand>,
+) -> Result<Option<Ended>, agent_client_protocol::Error> {
+    let methods = auth_choices(init);
+    if methods.is_empty() {
+        return Err(required.data(
+            "the agent needs a sign-in and offers no way to do it from ukai; sign in with the \
+             agent's own CLI first",
+        ));
+    }
+    let offered = |id: &str| methods.iter().any(|method| method.id == id);
+    let mut error = None;
+    // Tried once per `auth_required`, so a method the agent accepts and still
+    // refuses sessions with asks the user rather than going round.
+    let mut method = match link.auth.take() {
+        Some(id) if offered(&id) => Some(id),
+        Some(id) => {
+            error = Some(format!("the agent does not offer the sign-in `{id}`"));
+            None
+        }
+        None => None,
+    };
+    loop {
+        let id = match method.take() {
+            Some(id) => id,
+            None => {
+                let _ = events.send(SessionEvent::AuthRequired {
+                    methods: methods.clone(),
+                    error: error.take(),
+                });
+                loop {
+                    tokio::select! {
+                        command = commands.recv() => match command {
+                            None => return Ok(Some(Ended::Handle)),
+                            Some(SessionCommand::Authenticate { method }) if offered(&method) => {
+                                break method;
+                            }
+                            // Nothing else means anything before the session exists.
+                            Some(_) => {}
+                        },
+                        () = cx.incoming_closed() => return Ok(Some(Ended::Lost)),
+                    }
+                }
+            }
+        };
+        // The time spent choosing is not the agent's.
+        handshake.progressed();
+        let signed_in = progressing(
+            &handshake.last_progress,
+            cx.send_request(AuthenticateRequest::new(id.clone()))
+                .block_task(),
+        )
+        .await;
+        match signed_in {
+            Ok(_) => {
+                link.auth = Some(id);
+                return Ok(None);
+            }
+            Err(failed) => {
+                tracing::info!(method = %id, error = %failed, "sign-in failed");
+                error = Some(failed.to_string());
+            }
         }
     }
 }

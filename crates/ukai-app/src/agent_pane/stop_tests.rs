@@ -110,6 +110,7 @@ fn connected(mut app: AppSignals, pane: PaneId) {
             fs_root: None,
             restore: None,
             update_check: None,
+            auth: None,
         },
     );
     let checkout = Checkout::resolve(

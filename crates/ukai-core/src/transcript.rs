@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ukai_acp::{
-    Attachment, Background, BackgroundKind, ConfigOption, FileDiff, PastSession, PermissionChoice,
-    PermissionId, PlanItem, Prompt, PromptCaps, RestoreOutcome, SessionEvent, SlashCommand,
-    ToolStatus, Update, Usage,
+    Attachment, AuthChoice, Background, BackgroundKind, ConfigOption, FileDiff, PastSession,
+    PermissionChoice, PermissionId, PlanItem, Prompt, PromptCaps, RestoreOutcome, SessionEvent,
+    SlashCommand, ToolStatus, Update, Usage,
 };
 use ukai_domain::checkout::CommandOutput;
 
@@ -119,6 +119,9 @@ pub struct Transcript {
     /// A newer release of the agent, offered before the session is created:
     /// restart to update, or [`Self::skip_update`] and start as it is.
     pub update: Option<Update>,
+    /// The agent wants the user signed in before it opens the session: pick
+    /// one of these, then [`Self::chose_sign_in`].
+    pub sign_in: Option<SignIn>,
     pub connection: Connection,
     /// What the session goes on with outside a prompt turn, oldest first: a
     /// turn that ended with some left has not said everything yet.
@@ -213,12 +216,21 @@ impl Default for Transcript {
             commands: Vec::new(),
             queued: None,
             update: None,
+            sign_in: None,
             connection: Connection::Connected,
             background: Vec::new(),
             replay: None,
             unsent: 0,
         }
     }
+}
+
+/// The ways an agent offered to sign in, from [`SessionEvent::AuthRequired`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignIn {
+    pub methods: Vec<AuthChoice>,
+    /// Why the last attempt did not do.
+    pub error: Option<String>,
 }
 
 /// Something in a session the user should hear about even when not looking
@@ -232,6 +244,8 @@ pub enum Alert {
     NeedsInput { title: String },
     /// A new session waits on whether to update the agent first.
     UpdateAvailable { package: String, latest: String },
+    /// A session waits on the user to sign in to its agent.
+    SignInRequired,
     /// A prompt failed or the connection dropped.
     Failed { message: String },
 }
@@ -265,6 +279,7 @@ impl Alert {
                 package: update.package.clone(),
                 latest: update.latest.clone(),
             }),
+            SessionEvent::AuthRequired { .. } => Some(Self::SignInRequired),
             SessionEvent::Closed { error: Some(error) } => Some(Self::Failed {
                 message: format!("disconnected: {error}"),
             }),
@@ -286,6 +301,7 @@ impl Alert {
             Self::UpdateAvailable { package, latest } => {
                 format!("{package} {latest} is out; update before starting?")
             }
+            Self::SignInRequired => "Needs you to sign in".to_owned(),
             Self::Failed { message } => message.clone(),
         }
     }
@@ -507,8 +523,17 @@ impl Transcript {
         self.update = None;
     }
 
+    /// A sign-in method was chosen: the session tries it, and asks again
+    /// if it does not do.
+    pub fn chose_sign_in(&mut self) {
+        self.sign_in = None;
+    }
+
     pub fn apply(&mut self, event: SessionEvent) {
         match event {
+            SessionEvent::AuthRequired { methods, error } => {
+                self.sign_in = Some(SignIn { methods, error });
+            }
             SessionEvent::UpdateAvailable(update) => self.update = Some(update),
             SessionEvent::UpdateMissed(Update {
                 package,
@@ -559,6 +584,7 @@ impl Transcript {
                 list_sessions,
                 ..
             } => {
+                self.sign_in = None;
                 self.agent = agent;
                 self.session_id = Some(session_id);
                 self.history = if list_sessions {
@@ -716,6 +742,7 @@ impl Transcript {
                     });
                 }
                 self.update = None;
+                self.sign_in = None;
                 self.replay = None;
                 self.background.clear();
                 self.unsent = 0;
